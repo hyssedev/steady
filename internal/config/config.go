@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,9 +17,9 @@ type rawMonitor struct {
 }
 
 type rawConfig struct {
-	Listen   string `yaml:"listen"`
-	Interval string `yaml:"interval"`
-	Timeout  string `yaml:"timeout"`
+	Listen   string        `yaml:"listen"`
+	Interval time.Duration `yaml:"interval"`
+	Timeout  time.Duration `yaml:"timeout"`
 
 	Monitors []rawMonitor `yaml:"monitors"`
 }
@@ -32,12 +33,12 @@ type Config struct {
 }
 
 func ReadConfig(path string) (Config, error) {
-	bytes, err := os.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
 
-	return parse(bytes)
+	return parse(data)
 }
 
 func parse(data []byte) (Config, error) {
@@ -47,60 +48,50 @@ func parse(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
 
-	if len(raw.Listen) == 0 {
-		return Config{}, fmt.Errorf("empty listen")
+	if raw.Listen == "" {
+		return Config{}, errors.New("empty listen")
 	}
 
-	interval, err := time.ParseDuration(raw.Interval)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid interval %q: %w", raw.Interval, err)
+	if raw.Interval <= 0 {
+		return Config{}, errors.New("interval must be greater than zero")
 	}
 
-	if interval <= 0 {
-		return Config{}, fmt.Errorf("interval must be greater than zero")
-	}
-
-	timeout, err := time.ParseDuration(raw.Timeout)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid timeout %q: %w", raw.Timeout, err)
-	}
-
-	if timeout <= 0 {
-		return Config{}, fmt.Errorf("timeout must be greater than zero")
+	if raw.Timeout <= 0 {
+		return Config{}, errors.New("timeout must be greater than zero")
 	}
 
 	if len(raw.Monitors) == 0 {
-		return Config{}, fmt.Errorf("no monitors present")
+		return Config{}, errors.New("no monitors present")
 	}
 
-	monitors, err := parseMonitors(raw)
+	monitors, err := parseMonitors(raw.Monitors)
 	if err != nil {
 		return Config{}, err
 	}
 
 	return Config{
 		Listen:   raw.Listen,
-		Interval: interval,
-		Timeout:  timeout,
+		Interval: raw.Interval,
+		Timeout:  raw.Timeout,
 		Monitors: monitors,
 	}, nil
 }
 
-func parseMonitors(raw rawConfig) ([]monitor.Monitor, error) {
-	monitors := make([]monitor.Monitor, len(raw.Monitors))
+func parseMonitors(raws []rawMonitor) ([]monitor.Monitor, error) {
+	monitors := make([]monitor.Monitor, len(raws))
 
-	for i, rawMonitor := range raw.Monitors {
-		u, err := url.ParseRequestURI(rawMonitor.RawURL)
+	for i, m := range raws {
+		u, err := url.ParseRequestURI(m.RawURL)
 		if err != nil {
-			return nil, fmt.Errorf("monitor %s has invalid URL: %w", rawMonitor.Name, err)
+			return nil, fmt.Errorf("monitor %q has invalid URL: %w", m.Name, err)
 		}
 
 		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("monitor %q must use a valid http or https URL", rawMonitor.Name)
+			return nil, fmt.Errorf("monitor %q must use a valid http or https URL", m.Name)
 		}
 
 		monitors[i] = monitor.Monitor{
-			Name: rawMonitor.Name,
+			Name: m.Name,
 			URL:  u,
 		}
 	}
