@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hyssedev/steady/internal/api"
 	"github.com/hyssedev/steady/internal/config"
 	"github.com/hyssedev/steady/internal/database"
 	"github.com/hyssedev/steady/internal/monitor"
@@ -18,17 +20,16 @@ import (
 	"github.com/hyssedev/steady/internal/worker"
 )
 
-type App struct {
-	HttpServer *http.Server
-}
+const (
+	readHeaderTimeout = 5 * time.Second
+	shutdownTimeout   = 10 * time.Second
+)
 
-func NewApp(cfg config.Config) App {
-	server := &http.Server{
-		Addr: cfg.Listen,
-	}
-
-	return App{
-		HttpServer: server,
+func NewServer(cfg config.Config, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 }
 
@@ -38,20 +39,8 @@ func Run() error {
 		return err
 	}
 
-	app := NewApp(cfg)
-
-	go func() {
-		log.Printf("listening on %s\n", app.HttpServer.Addr)
-
-		if err := app.HttpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("error listening and serving: %s\n", err)
-		}
-	}()
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	workerChan := make(chan monitor.Monitor, 1)
 
 	db, err := database.NewDatabase(ctx)
 	if err != nil {
@@ -60,40 +49,60 @@ func Run() error {
 
 	monitors, err := db.SyncMonitors(ctx, cfg.Monitors)
 	if err != nil {
-		return err
+		return errors.Join(err, db.DB.Close())
 	}
+
+	workerChan := make(chan monitor.Monitor, 1)
 
 	var wg sync.WaitGroup
 
-	scheduler := scheduler.NewScheduler(ctx, cfg.Interval, monitors, workerChan)
+	sched := scheduler.NewScheduler(ctx, cfg.Interval, monitors, workerChan)
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		scheduler.Run()
+		sched.Run()
 	}()
 
 	workerPool := worker.NewWorkerPool(ctx, cfg.Timeout, workerChan, db)
 	workerPool.Work(&wg)
 
-	<-ctx.Done()
+	srv := NewServer(cfg, api.NewHandler())
+	serverErr := make(chan error, 1)
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	go func() {
+		slog.Info("listening", "addr", srv.Addr)
 
-	if err := app.HttpServer.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shut down server: %w", err)
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- fmt.Errorf("listen and serve: %w", err)
+		}
+	}()
+
+	var runErr error
+
+	select {
+	case <-ctx.Done():
+	case runErr = <-serverErr:
+		stop()
 	}
 
-	log.Print("shutting down server ...")
+	slog.Info("shutting down")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("shut down server: %w", err))
+	}
 
 	wg.Wait()
 
-	return db.DB.Close()
+	return errors.Join(runErr, db.DB.Close())
 }
 
 func main() {
 	if err := Run(); err != nil {
-		log.Fatal(err)
+		slog.Error("steady exited", "err", err)
+		os.Exit(1)
 	}
 }
