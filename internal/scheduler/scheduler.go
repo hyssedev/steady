@@ -36,12 +36,18 @@ type scheduledMonitor struct {
 }
 
 func (s Scheduler) Run() {
-	mh := make(MonitorHeap, len(s.monitors))
+	if len(s.monitors) == 0 {
+		return
+	}
 
+	mh := make(MonitorHeap, len(s.monitors))
+	start := time.Now()
+
+	// spread first runs across one interval so checks don't fire in a burst
 	for i := range s.monitors {
 		mh[i] = &scheduledMonitor{
 			monitor:   s.monitors[i],
-			nextCheck: time.Now().Add(s.interval),
+			nextCheck: start.Add(s.interval * time.Duration(i) / time.Duration(len(s.monitors))),
 		}
 	}
 
@@ -60,7 +66,11 @@ func (s Scheduler) Run() {
 		case <-timer.C:
 			select {
 			case s.workerChan <- scheduled.monitor:
-				scheduled.nextCheck = time.Now().Add(s.interval)
+				// anchor to the schedule so a blocked send doesn't drift it; skip missed runs
+				scheduled.nextCheck = scheduled.nextCheck.Add(s.interval)
+				if now := time.Now(); scheduled.nextCheck.Before(now) {
+					scheduled.nextCheck = now
+				}
 				heap.Push(&mh, scheduled)
 
 			case <-s.ctx.Done():
