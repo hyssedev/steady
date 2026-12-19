@@ -3,30 +3,22 @@ package scheduler
 import (
 	"container/heap"
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
 type Scheduler struct {
-	ctx        context.Context
-	interval   time.Duration
-	monitors   []monitor.Monitor
-	workerChan chan monitor.Monitor
+	interval time.Duration
+	monitors []monitor.Monitor
+	out      chan<- monitor.Monitor
 }
 
-func NewScheduler(
-	ctx context.Context,
-	interval time.Duration,
-	monitors []monitor.Monitor,
-	workerChan chan monitor.Monitor,
-) Scheduler {
+func New(interval time.Duration, monitors []monitor.Monitor, out chan<- monitor.Monitor) Scheduler {
 	return Scheduler{
-		ctx:        ctx,
-		interval:   interval,
-		monitors:   monitors,
-		workerChan: workerChan,
+		interval: interval,
+		monitors: monitors,
+		out:      out,
 	}
 }
 
@@ -35,15 +27,41 @@ type scheduledMonitor struct {
 	nextCheck time.Time
 }
 
-func (s Scheduler) Run() {
+func (s Scheduler) Run(ctx context.Context) {
 	if len(s.monitors) == 0 {
 		return
 	}
 
-	mh := make(MonitorHeap, len(s.monitors))
-	start := time.Now()
+	mh := s.newHeap(time.Now())
 
-	// spread first runs across one interval so checks don't fire in a burst
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+
+	for {
+		next := mh[0]
+		timer.Reset(time.Until(next.nextCheck))
+
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return
+		}
+
+		select {
+		case s.out <- next.monitor:
+		case <-ctx.Done():
+			return
+		}
+
+		next.nextCheck = s.advance(next.nextCheck, time.Now())
+		heap.Fix(&mh, 0)
+	}
+}
+
+// newHeap spreads first runs across one interval so checks don't fire in a burst
+func (s Scheduler) newHeap(start time.Time) monitorHeap {
+	mh := make(monitorHeap, len(s.monitors))
+
 	for i := range s.monitors {
 		mh[i] = &scheduledMonitor{
 			monitor:   s.monitors[i],
@@ -53,32 +71,15 @@ func (s Scheduler) Run() {
 
 	heap.Init(&mh)
 
-	for {
-		scheduled := heap.Pop(&mh).(*scheduledMonitor)
+	return mh
+}
 
-		wait := time.Until(scheduled.nextCheck)
-
-		fmt.Printf("wait %v\n", wait)
-
-		timer := time.NewTimer(wait)
-
-		select {
-		case <-timer.C:
-			select {
-			case s.workerChan <- scheduled.monitor:
-				// anchor to the schedule so a blocked send doesn't drift it; skip missed runs
-				scheduled.nextCheck = scheduled.nextCheck.Add(s.interval)
-				if now := time.Now(); scheduled.nextCheck.Before(now) {
-					scheduled.nextCheck = now
-				}
-				heap.Push(&mh, scheduled)
-
-			case <-s.ctx.Done():
-				return
-			}
-		case <-s.ctx.Done():
-			timer.Stop()
-			return
-		}
+// advance anchors to the schedule so a blocked send doesn't drift it, and skips missed runs
+func (s Scheduler) advance(prev, now time.Time) time.Time {
+	next := prev.Add(s.interval)
+	if next.Before(now) {
+		return now
 	}
+
+	return next
 }

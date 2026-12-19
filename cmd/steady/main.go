@@ -66,12 +66,12 @@ func Run() error {
 
 	var wg sync.WaitGroup
 
-	sched := scheduler.NewScheduler(ctx, cfg.Interval, monitors, workerChan)
+	sched := scheduler.New(cfg.Interval, monitors, workerChan)
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		sched.Run()
+		sched.Run(ctx)
 	}()
 
 	workerPool := worker.NewWorkerPool(ctx, cfg.Timeout, workerChan, db)
