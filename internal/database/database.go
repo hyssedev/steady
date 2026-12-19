@@ -39,7 +39,7 @@ func (db Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	for i := range monitors {
-		if err := tx.QueryRowContext(ctx, syncMonitorQuery, monitors[i].Name, monitors[i].URL.String(), now).
+		if err := tx.QueryRowContext(ctx, syncMonitorQuery, monitors[i].Name, monitors[i].URL, now).
 			Scan(&monitors[i].ID); err != nil {
 			return nil, err
 		}

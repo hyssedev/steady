@@ -11,25 +11,12 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-type rawMonitor struct {
-	Name   string `yaml:"name"`
-	RawURL string `yaml:"url"`
-}
-
-type rawConfig struct {
+type Config struct {
 	Listen   string        `yaml:"listen"`
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
 
-	Monitors []rawMonitor `yaml:"monitors"`
-}
-
-type Config struct {
-	Listen   string
-	Interval time.Duration
-	Timeout  time.Duration
-
-	Monitors []monitor.Monitor
+	Monitors []monitor.Monitor `yaml:"monitors"`
 }
 
 func ReadConfig(path string) (Config, error) {
@@ -42,56 +29,50 @@ func ReadConfig(path string) (Config, error) {
 }
 
 func parse(data []byte) (Config, error) {
-	var raw rawConfig
+	var cfg Config
 
-	if err := yaml.Load(data, &raw, yaml.WithKnownFields()); err != nil {
+	if err := yaml.Load(data, &cfg, yaml.WithKnownFields()); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
 
-	monitors, monitorsErr := parseMonitors(raw.Monitors)
-
-	if err := errors.Join(validateSettings(raw), monitorsErr); err != nil {
+	if err := validate(cfg); err != nil {
 		return Config{}, err
 	}
 
-	return Config{
-		Listen:   raw.Listen,
-		Interval: raw.Interval,
-		Timeout:  raw.Timeout,
-		Monitors: monitors,
-	}, nil
+	return cfg, nil
 }
 
-func validateSettings(raw rawConfig) error {
+func validate(cfg Config) error {
 	var errs []error
 
-	if raw.Listen == "" {
+	if cfg.Listen == "" {
 		errs = append(errs, errors.New("empty listen"))
 	}
 
-	if raw.Interval <= 0 {
+	if cfg.Interval <= 0 {
 		errs = append(errs, errors.New("interval must be greater than zero"))
 	}
 
-	if raw.Timeout <= 0 {
+	if cfg.Timeout <= 0 {
 		errs = append(errs, errors.New("timeout must be greater than zero"))
 	}
+
+	errs = append(errs, validateMonitors(cfg.Monitors))
 
 	return errors.Join(errs...)
 }
 
-func parseMonitors(raws []rawMonitor) ([]monitor.Monitor, error) {
-	if len(raws) == 0 {
-		return nil, errors.New("no monitors present")
+func validateMonitors(monitors []monitor.Monitor) error {
+	if len(monitors) == 0 {
+		return errors.New("no monitors present")
 	}
 
 	var errs []error
 
-	monitors := make([]monitor.Monitor, len(raws))
-	seenNames := make(map[string]struct{}, len(raws))
-	seenURLs := make(map[string]struct{}, len(raws))
+	seenNames := make(map[string]struct{}, len(monitors))
+	seenURLs := make(map[string]struct{}, len(monitors))
 
-	for i, m := range raws {
+	for i, m := range monitors {
 		if m.Name == "" {
 			errs = append(errs, fmt.Errorf("monitor %d has an empty name", i+1))
 			continue
@@ -104,45 +85,35 @@ func parseMonitors(raws []rawMonitor) ([]monitor.Monitor, error) {
 
 		seenNames[m.Name] = struct{}{}
 
-		u, err := parseURL(m.RawURL)
-		if err != nil {
+		if err := validateURL(m.URL); err != nil {
 			errs = append(errs, fmt.Errorf("monitor %q: %w", m.Name, err))
 			continue
 		}
 
-		if _, ok := seenURLs[u.String()]; ok {
+		if _, ok := seenURLs[m.URL]; ok {
 			errs = append(errs, fmt.Errorf("monitor %q has a duplicate URL", m.Name))
 			continue
 		}
 
-		seenURLs[u.String()] = struct{}{}
-
-		monitors[i] = monitor.Monitor{
-			Name: m.Name,
-			URL:  u,
-		}
+		seenURLs[m.URL] = struct{}{}
 	}
 
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-
-	return monitors, nil
+	return errors.Join(errs...)
 }
 
-func parseURL(raw string) (*url.URL, error) {
+func validateURL(raw string) error {
 	u, err := url.ParseRequestURI(raw)
 	if err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
+		return fmt.Errorf("invalid URL: %w", err)
 	}
 
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("URL must be a valid http or https URL")
+		return errors.New("URL must be a valid http or https URL")
 	}
 
 	if u.User != nil {
-		return nil, errors.New("URL must not contain credentials")
+		return errors.New("URL must not contain credentials")
 	}
 
-	return u, nil
+	return nil
 }

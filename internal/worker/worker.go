@@ -78,7 +78,7 @@ func (w Worker) work() {
 		case job := <-w.channel:
 			startedAt := time.Now()
 
-			req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, job.URL.String(), nil)
+			req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, job.URL, nil)
 			if err != nil {
 				fmt.Printf("Error creating request for job %v\n", job.Name)
 				continue

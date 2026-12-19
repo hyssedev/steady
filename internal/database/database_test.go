@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"testing"
 	"time"
 
@@ -26,7 +25,7 @@ func BenchmarkSaveCheck(b *testing.B) {
 	monitors, err := (Database{DB: db}).SyncMonitors(ctx, []monitor.Monitor{
 		{
 			Name: "Benchmark",
-			URL:  mustURL(b, "https://example.com"),
+			URL:  "https://example.com",
 		},
 	})
 	if err != nil {
@@ -81,7 +80,7 @@ func BenchmarkSaveCheckSequential(b *testing.B) {
 	monitors, err := (Database{DB: db}).SyncMonitors(ctx, []monitor.Monitor{
 		{
 			Name: "Benchmark",
-			URL:  mustURL(b, "https://example.com"),
+			URL:  "https://example.com",
 		},
 	})
 	if err != nil {
@@ -103,17 +102,6 @@ func BenchmarkSaveCheckSequential(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-}
-
-func mustURL(b *testing.B, rawURL string) *url.URL {
-	b.Helper()
-
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	return u
 }
 
 func statusCode(code int) *int {

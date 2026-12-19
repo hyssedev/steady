@@ -1,7 +1,6 @@
 package config
 
 import (
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,7 +25,7 @@ func TestParse(t *testing.T) {
 		Listen:   ":8080",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
-		Monitors: []monitor.Monitor{{Name: "Main", URL: &url.URL{Scheme: "https", Host: "example.com"}}},
+		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	tests := []struct {
 		name    string
@@ -149,7 +148,7 @@ func TestReadConfig(t *testing.T) {
 		Listen:   ":8080",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
-		Monitors: []monitor.Monitor{{Name: "Main", URL: &url.URL{Scheme: "https", Host: "example.com"}}},
+		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	tests := []struct {
 		name    string
