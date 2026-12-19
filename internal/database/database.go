@@ -9,6 +9,9 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+// foreign_keys is per connection, so it lives in the dsn
+const dsn = "file:steady.db?_foreign_keys=on"
+
 type Database struct {
 	DB *sql.DB
 }
@@ -36,7 +39,7 @@ func (db Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor)
 	}
 	defer tx.Rollback()
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UnixMilli()
 
 	for i := range monitors {
 		if err := tx.QueryRowContext(ctx, syncMonitorQuery, monitors[i].Name, monitors[i].URL, now).
@@ -60,7 +63,7 @@ func (db Database) SaveCheck(
 	latencyMs int64,
 	checkErr error,
 ) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UnixMilli()
 
 	successInt := 0
 	if success {
@@ -89,7 +92,7 @@ func (db Database) SaveCheck(
 }
 
 func open(ctx context.Context) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", "./steady.db")
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -97,11 +100,6 @@ func open(ctx context.Context) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, err
-	}
-
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		db.Close()
 		return nil, err
 	}

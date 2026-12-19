@@ -5,7 +5,7 @@ const createTablesQuery = `
 			id         INTEGER PRIMARY KEY,
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
-			created_at TEXT NOT NULL
+			created_at INTEGER NOT NULL
 		);
 
 		CREATE TABLE IF NOT EXISTS checks (
@@ -15,7 +15,7 @@ const createTablesQuery = `
 			status_code INTEGER,
 			latency_ms  INTEGER NOT NULL,
 			error       TEXT,
-			checked_at  TEXT NOT NULL
+			checked_at  INTEGER NOT NULL
 		);
 
 		CREATE INDEX IF NOT EXISTS checks_monitor_checked_at
