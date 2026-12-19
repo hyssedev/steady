@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 )
 
 // wal + synchronous=normal: no fsync per commit
@@ -97,7 +97,7 @@ func (d Database) SaveCheck(ctx context.Context, r monitor.CheckResult) error {
 }
 
 func connect(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", "file:"+path+"?"+pragmas)
+	db, err := sql.Open("sqlite", "file:"+path+"?"+pragmas)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
