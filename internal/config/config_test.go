@@ -84,6 +84,41 @@ func TestParse(t *testing.T) {
 			data:    strings.Replace(validConfig, "https://example.com", "://invalid", 1),
 			wantErr: true,
 		},
+		{
+			name:    "empty input",
+			data:    "",
+			wantErr: true,
+		},
+		{
+			name:    "unknown key",
+			data:    validConfig + "intervall: 1m\n",
+			wantErr: true,
+		},
+		{
+			name:    "empty monitor name",
+			data:    strings.Replace(validConfig, "name: Main", "name: \"\"", 1),
+			wantErr: true,
+		},
+		{
+			name:    "duplicate monitor name",
+			data:    validConfig + "  - name: Main\n    url: https://other.example.com\n",
+			wantErr: true,
+		},
+		{
+			name:    "duplicate monitor URL",
+			data:    validConfig + "  - name: Other\n    url: https://example.com\n",
+			wantErr: true,
+		},
+		{
+			name:    "URL with credentials",
+			data:    strings.Replace(validConfig, "https://example.com", "https://user:pass@example.com", 1),
+			wantErr: true,
+		},
+		{
+			name:    "non-http scheme",
+			data:    strings.Replace(validConfig, "https://example.com", "ftp://example.com", 1),
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -147,6 +182,52 @@ func TestReadConfig(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ReadConfig() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseReportsAllErrors(t *testing.T) {
+	tests := []struct {
+		name         string
+		data         string
+		want         Config
+		wantErr      bool
+		wantContains []string
+	}{
+		{
+			name: "settings and monitor errors together",
+			data: strings.NewReplacer(
+				"listen: \":8080\"", "listen: \"\"",
+				"interval: 1m", "interval: 0s",
+				"https://example.com", "ftp://example.com",
+			).Replace(validConfig),
+			wantErr:      true,
+			wantContains: []string{"empty listen", "interval must be", "http or https"},
+		},
+		{
+			name: "duplicate name and URL together",
+			data: validConfig +
+				"  - name: Main\n    url: https://other.example.com\n" +
+				"  - name: Other\n    url: https://example.com\n",
+			wantErr:      true,
+			wantContains: []string{"duplicate monitor name", "duplicate URL"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parse([]byte(tt.data))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parse() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			for _, sub := range tt.wantContains {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("parse() error = %q, missing %q", err, sub)
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parse() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

@@ -44,28 +44,13 @@ func ReadConfig(path string) (Config, error) {
 func parse(data []byte) (Config, error) {
 	var raw rawConfig
 
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	if err := yaml.Load(data, &raw, yaml.WithKnownFields()); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
 
-	if raw.Listen == "" {
-		return Config{}, errors.New("empty listen")
-	}
+	monitors, monitorsErr := parseMonitors(raw.Monitors)
 
-	if raw.Interval <= 0 {
-		return Config{}, errors.New("interval must be greater than zero")
-	}
-
-	if raw.Timeout <= 0 {
-		return Config{}, errors.New("timeout must be greater than zero")
-	}
-
-	if len(raw.Monitors) == 0 {
-		return Config{}, errors.New("no monitors present")
-	}
-
-	monitors, err := parseMonitors(raw.Monitors)
-	if err != nil {
+	if err := errors.Join(validateSettings(raw), monitorsErr); err != nil {
 		return Config{}, err
 	}
 
@@ -77,18 +62,60 @@ func parse(data []byte) (Config, error) {
 	}, nil
 }
 
+func validateSettings(raw rawConfig) error {
+	var errs []error
+
+	if raw.Listen == "" {
+		errs = append(errs, errors.New("empty listen"))
+	}
+
+	if raw.Interval <= 0 {
+		errs = append(errs, errors.New("interval must be greater than zero"))
+	}
+
+	if raw.Timeout <= 0 {
+		errs = append(errs, errors.New("timeout must be greater than zero"))
+	}
+
+	return errors.Join(errs...)
+}
+
 func parseMonitors(raws []rawMonitor) ([]monitor.Monitor, error) {
+	if len(raws) == 0 {
+		return nil, errors.New("no monitors present")
+	}
+
+	var errs []error
+
 	monitors := make([]monitor.Monitor, len(raws))
+	seenNames := make(map[string]struct{}, len(raws))
+	seenURLs := make(map[string]struct{}, len(raws))
 
 	for i, m := range raws {
-		u, err := url.ParseRequestURI(m.RawURL)
-		if err != nil {
-			return nil, fmt.Errorf("monitor %q has invalid URL: %w", m.Name, err)
+		if m.Name == "" {
+			errs = append(errs, fmt.Errorf("monitor %d has an empty name", i+1))
+			continue
 		}
 
-		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("monitor %q must use a valid http or https URL", m.Name)
+		if _, ok := seenNames[m.Name]; ok {
+			errs = append(errs, fmt.Errorf("duplicate monitor name %q", m.Name))
+			continue
 		}
+
+		seenNames[m.Name] = struct{}{}
+
+		u, err := parseURL(m.RawURL)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("monitor %q: %w", m.Name, err))
+			continue
+		}
+
+		if _, ok := seenURLs[u.String()]; ok {
+			errs = append(errs, fmt.Errorf("monitor %q has a duplicate URL", m.Name))
+			continue
+		}
+
+		seenURLs[u.String()] = struct{}{}
 
 		monitors[i] = monitor.Monitor{
 			Name: m.Name,
@@ -96,5 +123,26 @@ func parseMonitors(raws []rawMonitor) ([]monitor.Monitor, error) {
 		}
 	}
 
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
 	return monitors, nil
+}
+
+func parseURL(raw string) (*url.URL, error) {
+	u, err := url.ParseRequestURI(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL: %w", err)
+	}
+
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("URL must be a valid http or https URL")
+	}
+
+	if u.User != nil {
+		return nil, errors.New("URL must not contain credentials")
+	}
+
+	return u, nil
 }
