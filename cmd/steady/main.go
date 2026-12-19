@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,9 +26,8 @@ const (
 	shutdownTimeout   = 10 * time.Second
 )
 
-func NewServer(cfg config.Config, handler http.Handler) *http.Server {
+func NewServer(handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              cfg.Listen,
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
@@ -41,6 +41,16 @@ func Run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// bind first so a taken port fails before anything starts
+	var lc net.ListenConfig
+
+	ln, err := lc.Listen(ctx, "tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
+	}
+
+	defer func() { _ = ln.Close() }()
 
 	db, err := database.NewDatabase(ctx)
 	if err != nil {
@@ -67,14 +77,14 @@ func Run() error {
 	workerPool := worker.NewWorkerPool(ctx, cfg.Timeout, workerChan, db)
 	workerPool.Work(&wg)
 
-	srv := NewServer(cfg, api.NewHandler())
+	srv := NewServer(api.NewHandler())
 	serverErr := make(chan error, 1)
 
 	go func() {
-		slog.Info("listening", "addr", srv.Addr)
+		slog.Info("listening", "addr", ln.Addr().String())
 
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- fmt.Errorf("listen and serve: %w", err)
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- fmt.Errorf("serve: %w", err)
 		}
 	}()
 
