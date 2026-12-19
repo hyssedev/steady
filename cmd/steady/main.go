@@ -59,7 +59,7 @@ func Run() error {
 
 	monitors, err := db.SyncMonitors(ctx, cfg.Monitors)
 	if err != nil {
-		return errors.Join(err, db.DB.Close())
+		return errors.Join(err, db.Close())
 	}
 
 	workerChan := make(chan monitor.Monitor, 1)
@@ -107,7 +107,7 @@ func Run() error {
 
 	wg.Wait()
 
-	return errors.Join(runErr, db.DB.Close())
+	return errors.Join(runErr, db.Close())
 }
 
 func main() {

@@ -47,7 +47,7 @@ func TestWorkerStoresChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.DB.Close()
+			defer db.Close()
 
 			monitors, err := db.SyncMonitors(t.Context(), []monitor.Monitor{{Name: "Test", URL: srv.URL}})
 			if err != nil {

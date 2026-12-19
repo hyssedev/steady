@@ -3,17 +3,20 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// foreign_keys is per connection, so it lives in the dsn
-const dsn = "file:steady.db?_foreign_keys=on"
+// wal + synchronous=normal: no fsync per commit
+const dsn = "file:steady.db?_foreign_keys=on&_journal_mode=WAL&_synchronous=NORMAL"
 
 type Database struct {
 	DB *sql.DB
+
+	insertCheck *sql.Stmt
 }
 
 func NewDatabase(ctx context.Context) (Database, error) {
@@ -27,9 +30,20 @@ func NewDatabase(ctx context.Context) (Database, error) {
 		return Database{}, err
 	}
 
+	insertCheck, err := db.PrepareContext(ctx, insertCheckQuery)
+	if err != nil {
+		db.Close()
+		return Database{}, err
+	}
+
 	return Database{
-		DB: db,
+		DB:          db,
+		insertCheck: insertCheck,
 	}, nil
+}
+
+func (db Database) Close() error {
+	return errors.Join(db.insertCheck.Close(), db.DB.Close())
 }
 
 func (db Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) ([]monitor.Monitor, error) {
@@ -75,9 +89,8 @@ func (db Database) SaveCheck(
 		checkError = checkErr.Error()
 	}
 
-	if _, err := db.DB.ExecContext(
+	if _, err := db.insertCheck.ExecContext(
 		ctx,
-		insertCheckQuery,
 		monitorID,
 		successInt,
 		statusCode,

@@ -11,19 +11,17 @@ import (
 )
 
 func BenchmarkSaveCheck(b *testing.B) {
+	b.Chdir(b.TempDir())
+
 	ctx := context.Background()
 
-	db, err := open(ctx)
+	database, err := NewDatabase(ctx)
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer db.Close()
+	defer database.Close()
 
-	if err := createTables(ctx, db); err != nil {
-		b.Fatal(err)
-	}
-
-	monitors, err := (Database{DB: db}).SyncMonitors(ctx, []monitor.Monitor{
+	monitors, err := database.SyncMonitors(ctx, []monitor.Monitor{
 		{
 			Name: "Benchmark",
 			URL:  "https://example.com",
@@ -33,7 +31,6 @@ func BenchmarkSaveCheck(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	database := Database{DB: db}
 	b.ResetTimer()
 
 	b.RunParallel(func(pb *testing.PB) {
@@ -53,7 +50,7 @@ func BenchmarkSaveCheck(b *testing.B) {
 
 	b.StopTimer()
 
-	stats := db.Stats()
+	stats := database.DB.Stats()
 	b.Logf(
 		"writes/sec=%.0f wait_count=%d wait_duration=%s open=%d in_use=%d idle=%d",
 		float64(b.N)/b.Elapsed().Seconds(),
@@ -66,19 +63,17 @@ func BenchmarkSaveCheck(b *testing.B) {
 }
 
 func BenchmarkSaveCheckSequential(b *testing.B) {
+	b.Chdir(b.TempDir())
+
 	ctx := context.Background()
 
-	db, err := open(ctx)
+	database, err := NewDatabase(ctx)
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer db.Close()
+	defer database.Close()
 
-	if err := createTables(ctx, db); err != nil {
-		b.Fatal(err)
-	}
-
-	monitors, err := (Database{DB: db}).SyncMonitors(ctx, []monitor.Monitor{
+	monitors, err := database.SyncMonitors(ctx, []monitor.Monitor{
 		{
 			Name: "Benchmark",
 			URL:  "https://example.com",
@@ -87,8 +82,6 @@ func BenchmarkSaveCheckSequential(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-
-	database := Database{DB: db}
 
 	b.ResetTimer()
 	for b.Loop() {
@@ -177,7 +170,7 @@ func TestSaveCheckStoresUnixMillis(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.DB.Close()
+			defer db.Close()
 
 			monitors, err := db.SyncMonitors(t.Context(), []monitor.Monitor{{Name: "Test", URL: "https://example.com"}})
 			if err != nil {
