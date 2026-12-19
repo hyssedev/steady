@@ -23,10 +23,14 @@ monitors:
 func TestParse(t *testing.T) {
 	want := Config{
 		Listen:   ":8080",
+		Database: "steady.db",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
 		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
+	custom := want
+	custom.Database = "data/custom.db"
+
 	tests := []struct {
 		name    string
 		data    string
@@ -37,6 +41,11 @@ func TestParse(t *testing.T) {
 			name: "valid",
 			data: validConfig,
 			want: want,
+		},
+		{
+			name: "custom database path",
+			data: strings.Replace(validConfig, "listen: \":8080\"", "listen: \":8080\"\ndatabase: data/custom.db", 1),
+			want: custom,
 		},
 		{
 			name:    "malformed yaml",
@@ -146,6 +155,7 @@ func TestReadConfig(t *testing.T) {
 
 	want := Config{
 		Listen:   ":8080",
+		Database: "steady.db",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
 		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},

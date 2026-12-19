@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
@@ -11,117 +13,100 @@ import (
 )
 
 // wal + synchronous=normal: no fsync per commit
-const dsn = "file:steady.db?_foreign_keys=on&_journal_mode=WAL&_synchronous=NORMAL"
+const pragmas = "_foreign_keys=on&_journal_mode=WAL&_synchronous=NORMAL"
 
 type Database struct {
-	DB *sql.DB
-
+	db          *sql.DB
 	insertCheck *sql.Stmt
 }
 
-func NewDatabase(ctx context.Context) (Database, error) {
-	db, err := open(ctx)
+func Open(ctx context.Context, path string) (Database, error) {
+	db, err := connect(ctx, path)
 	if err != nil {
 		return Database{}, err
 	}
 
-	if err := createTables(ctx, db); err != nil {
-		db.Close()
-		return Database{}, err
+	if _, err := db.ExecContext(ctx, createTablesQuery); err != nil {
+		return Database{}, errors.Join(fmt.Errorf("create tables: %w", err), db.Close())
 	}
 
 	insertCheck, err := db.PrepareContext(ctx, insertCheckQuery)
 	if err != nil {
-		db.Close()
-		return Database{}, err
+		return Database{}, errors.Join(fmt.Errorf("prepare insert check: %w", err), db.Close())
 	}
 
 	return Database{
-		DB:          db,
+		db:          db,
 		insertCheck: insertCheck,
 	}, nil
 }
 
-func (db Database) Close() error {
-	return errors.Join(db.insertCheck.Close(), db.DB.Close())
+func (d Database) Close() error {
+	return errors.Join(d.insertCheck.Close(), d.db.Close())
 }
 
-func (db Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) ([]monitor.Monitor, error) {
-	tx, err := db.DB.BeginTx(ctx, nil)
+// SyncMonitors upserts the monitors and returns copies with their ids set.
+func (d Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) ([]monitor.Monitor, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin sync: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
+	synced := slices.Clone(monitors)
 	now := time.Now().UnixMilli()
 
-	for i := range monitors {
-		if err := tx.QueryRowContext(ctx, syncMonitorQuery, monitors[i].Name, monitors[i].URL, now).
-			Scan(&monitors[i].ID); err != nil {
-			return nil, err
+	for i := range synced {
+		if err := tx.QueryRowContext(ctx, syncMonitorQuery, synced[i].Name, synced[i].URL, now).
+			Scan(&synced[i].ID); err != nil {
+			return nil, fmt.Errorf("sync monitor %q: %w", synced[i].Name, err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("commit sync: %w", err)
 	}
 
-	return monitors, nil
+	return synced, nil
 }
 
-func (db Database) SaveCheck(
-	ctx context.Context,
-	monitorID int64,
-	success bool,
-	statusCode *int,
-	latencyMs int64,
-	checkErr error,
-) error {
-	now := time.Now().UnixMilli()
+func (d Database) SaveCheck(ctx context.Context, r monitor.CheckResult) error {
+	var status, errText any
 
-	successInt := 0
-	if success {
-		successInt = 1
+	if r.StatusCode != 0 {
+		status = r.StatusCode
 	}
 
-	var checkError any
-	if checkErr != nil {
-		checkError = checkErr.Error()
+	if r.Err != nil {
+		errText = r.Err.Error()
 	}
 
-	if _, err := db.insertCheck.ExecContext(
+	if _, err := d.insertCheck.ExecContext(
 		ctx,
-		monitorID,
-		successInt,
-		statusCode,
-		latencyMs,
-		checkError,
-		now,
+		r.MonitorID,
+		r.Success,
+		status,
+		r.LatencyMs,
+		errText,
+		r.CheckedAt.UnixMilli(),
 	); err != nil {
-		return err
+		return fmt.Errorf("save check: %w", err)
 	}
 
 	return nil
 }
 
-func open(ctx context.Context) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", dsn)
+func connect(ctx context.Context, path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite3", "file:"+path+"?"+pragmas)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open database: %w", err)
 	}
 
 	db.SetMaxOpenConns(1)
 
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, err
+		return nil, errors.Join(fmt.Errorf("ping database: %w", err), db.Close())
 	}
 
 	return db, nil
-}
-
-func createTables(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, createTablesQuery)
-
-	return err
 }

@@ -27,11 +27,6 @@ const syncMonitorQuery = `
 		ON CONFLICT(url) DO UPDATE SET name = excluded.name
 		RETURNING id;`
 
-const getIdQuery = `
-		SELECT id
-		FROM monitors
-		WHERE url = ?;`
-
 const insertCheckQuery = `
 		INSERT INTO checks (
 			monitor_id,

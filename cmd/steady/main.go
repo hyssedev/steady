@@ -52,7 +52,7 @@ func Run() error {
 
 	defer func() { _ = ln.Close() }()
 
-	db, err := database.NewDatabase(ctx)
+	db, err := database.Open(ctx, cfg.Database)
 	if err != nil {
 		return err
 	}

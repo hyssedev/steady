@@ -11,8 +11,11 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+const defaultDatabase = "steady.db"
+
 type Config struct {
 	Listen   string        `yaml:"listen"`
+	Database string        `yaml:"database"`
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
 
@@ -33,6 +36,10 @@ func parse(data []byte) (Config, error) {
 
 	if err := yaml.Load(data, &cfg, yaml.WithKnownFields()); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
+	}
+
+	if cfg.Database == "" {
+		cfg.Database = defaultDatabase
 	}
 
 	if err := validate(cfg); err != nil {

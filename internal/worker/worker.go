@@ -8,17 +8,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hyssedev/steady/internal/database"
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
 const saveTimeout = 5 * time.Second
 
+type checkSaver interface {
+	SaveCheck(ctx context.Context, r monitor.CheckResult) error
+}
+
 type WorkerPool struct {
 	ctx     context.Context
-	timeout time.Duration
 	channel chan monitor.Monitor
-	db      database.Database
+	db      checkSaver
 
 	client *http.Client
 }
@@ -27,7 +29,7 @@ func NewWorkerPool(
 	ctx context.Context,
 	timeout time.Duration,
 	channel chan monitor.Monitor,
-	db database.Database,
+	db checkSaver,
 ) WorkerPool {
 	return WorkerPool{
 		ctx:     ctx,
@@ -55,7 +57,7 @@ type Worker struct {
 	client  *http.Client
 	channel chan monitor.Monitor
 
-	db database.Database
+	db checkSaver
 }
 
 func NewWorker(
@@ -63,7 +65,7 @@ func NewWorker(
 	id int,
 	client *http.Client,
 	channel chan monitor.Monitor,
-	db database.Database,
+	db checkSaver,
 ) Worker {
 	return Worker{
 		ctx:     ctx,
@@ -96,7 +98,11 @@ func (w Worker) check(job monitor.Monitor) {
 
 	resp, err := w.client.Do(req)
 
-	latency := time.Since(startedAt).Milliseconds()
+	result := monitor.CheckResult{
+		MonitorID: job.ID,
+		CheckedAt: startedAt,
+		LatencyMs: time.Since(startedAt).Milliseconds(),
+	}
 
 	if err != nil {
 		// aborted by shutdown, not a real failure
@@ -105,7 +111,9 @@ func (w Worker) check(job monitor.Monitor) {
 		}
 
 		fmt.Printf("Check %v failed, err: %v\n", job.Name, err)
-		w.save(job, false, nil, latency, err)
+
+		result.Err = err
+		w.save(job.Name, result)
 
 		return
 	}
@@ -115,18 +123,19 @@ func (w Worker) check(job monitor.Monitor) {
 
 	fmt.Printf("Check done on %v\n", job.Name)
 
-	success := resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadRequest
+	result.StatusCode = resp.StatusCode
+	result.Success = resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadRequest
 
-	w.save(job, success, &resp.StatusCode, latency, nil)
+	w.save(job.Name, result)
 }
 
 // save ignores cancellation so a finished check is still stored on shutdown
-func (w Worker) save(job monitor.Monitor, success bool, statusCode *int, latency int64, checkErr error) {
+func (w Worker) save(name string, result monitor.CheckResult) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), saveTimeout)
 	defer cancel()
 
-	if err := w.db.SaveCheck(ctx, job.ID, success, statusCode, latency, checkErr); err != nil {
-		fmt.Printf("Save check %v failed, err: %v\n", job.Name, err)
+	if err := w.db.SaveCheck(ctx, result); err != nil {
+		fmt.Printf("Save check %v failed, err: %v\n", name, err)
 	}
 }
 
