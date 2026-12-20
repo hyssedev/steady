@@ -76,11 +76,16 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 
 	var wg sync.WaitGroup
 
+	// the scheduler stops on signal and closes the channel, the workers then finish their running checks;
+	// their own context is only cancelled if that takes longer than the shutdown timeout
+	workerCtx, cancelWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWorkers()
+
 	sched := scheduler.New(cfg.Interval, monitors, workerChan)
 	wg.Go(func() { sched.Run(ctx) })
 
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, db, logger)
-	wg.Go(func() { workerPool.Run(ctx) })
+	wg.Go(func() { workerPool.Run(workerCtx) })
 
 	srv := NewServer(api.NewHandler(logger))
 	serverErr := make(chan error, 1)
@@ -112,7 +117,10 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		runErr = errors.Join(runErr, fmt.Errorf("shut down server: %w", err))
 	}
 
+	stopBackstop := context.AfterFunc(shutdownCtx, cancelWorkers)
+
 	wg.Wait()
+	stopBackstop()
 
 	closeErr := db.Close()
 

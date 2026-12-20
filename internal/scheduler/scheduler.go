@@ -27,7 +27,10 @@ type scheduledMonitor struct {
 	nextCheck time.Time
 }
 
+// Run blocks until ctx is cancelled and then closes the output channel, so receivers can drain and stop
 func (s Scheduler) Run(ctx context.Context) {
+	defer close(s.out)
+
 	if len(s.monitors) == 0 {
 		return
 	}
