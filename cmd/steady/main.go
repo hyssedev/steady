@@ -24,6 +24,7 @@ import (
 const (
 	readHeaderTimeout = 5 * time.Second
 	shutdownTimeout   = 10 * time.Second
+	workerCount       = 3
 )
 
 func NewServer(handler http.Handler) *http.Server {
@@ -38,6 +39,8 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -67,21 +70,16 @@ func Run() error {
 	var wg sync.WaitGroup
 
 	sched := scheduler.New(cfg.Interval, monitors, workerChan)
+	wg.Go(func() { sched.Run(ctx) })
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sched.Run(ctx)
-	}()
-
-	workerPool := worker.NewWorkerPool(ctx, cfg.Timeout, workerChan, db)
-	workerPool.Work(&wg)
+	workerPool := worker.New(workerCount, cfg.Timeout, workerChan, db, logger)
+	wg.Go(func() { workerPool.Run(ctx) })
 
 	srv := NewServer(api.NewHandler())
 	serverErr := make(chan error, 1)
 
 	go func() {
-		slog.Info("listening", "addr", ln.Addr().String())
+		logger.Info("listening", "addr", ln.Addr().String())
 
 		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- fmt.Errorf("serve: %w", err)
@@ -96,7 +94,7 @@ func Run() error {
 		stop()
 	}
 
-	slog.Info("shutting down")
+	logger.Info("shutting down")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()

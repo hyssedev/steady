@@ -2,9 +2,12 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -22,109 +25,85 @@ type checkSaver interface {
 	SaveCheck(ctx context.Context, r monitor.CheckResult) error
 }
 
-type WorkerPool struct {
-	ctx     context.Context
-	channel chan monitor.Monitor
+type Pool struct {
+	workers int
+	in      <-chan monitor.Monitor
 	db      checkSaver
-
-	client *http.Client
-}
-
-func NewWorkerPool(
-	ctx context.Context,
-	timeout time.Duration,
-	channel chan monitor.Monitor,
-	db checkSaver,
-) WorkerPool {
-	return WorkerPool{
-		ctx:     ctx,
-		channel: channel,
-		db:      db,
-
-		client: newClient(timeout),
-	}
-}
-
-func (wp WorkerPool) Work(wg *sync.WaitGroup) {
-	for i := 1; i <= 3; i++ {
-		wg.Add(1)
-
-		go func(id int) {
-			defer wg.Done()
-			NewWorker(wp.ctx, id, wp.client, wp.channel, wp.db).work()
-		}(i)
-	}
-}
-
-type Worker struct {
-	ctx     context.Context
-	id      int
 	client  *http.Client
-	channel chan monitor.Monitor
-
-	db checkSaver
+	log     *slog.Logger
 }
 
-func NewWorker(
-	ctx context.Context,
-	id int,
-	client *http.Client,
-	channel chan monitor.Monitor,
+func New(
+	workers int,
+	timeout time.Duration,
+	in <-chan monitor.Monitor,
 	db checkSaver,
-) Worker {
-	return Worker{
-		ctx:     ctx,
-		id:      id,
-		client:  client,
-		channel: channel,
+	log *slog.Logger,
+) Pool {
+	return Pool{
+		workers: workers,
+		in:      in,
 		db:      db,
+		client:  newClient(timeout),
+		log:     log,
 	}
 }
 
-func (w Worker) work() {
+// Run blocks until ctx is cancelled or the input channel is closed and every worker has returned
+func (p Pool) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+
+	for range p.workers {
+		wg.Go(func() { p.work(ctx) })
+	}
+
+	wg.Wait()
+}
+
+func (p Pool) work(ctx context.Context) {
 	for {
 		select {
-		case job, ok := <-w.channel:
+		case job, ok := <-p.in:
 			if !ok {
 				return
 			}
 
-			w.check(job)
-		case <-w.ctx.Done():
+			p.check(ctx, job)
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func (w Worker) check(job monitor.Monitor) {
+func (p Pool) check(ctx context.Context, job monitor.Monitor) {
 	startedAt := time.Now()
 	result := monitor.CheckResult{MonitorID: job.ID, CheckedAt: startedAt}
 
-	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, job.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, job.URL, nil)
 	if err != nil {
-		fmt.Printf("Error creating request for job %v\n", job.Name)
+		p.log.WarnContext(ctx, "creating request failed", "monitor", job.Name, "err", withoutURL(err))
 
 		result.Err = fmt.Errorf("creating request: %w", err)
-		w.save(job.Name, result)
+		p.save(ctx, job.Name, result)
 
 		return
 	}
 
-	resp, err := w.client.Do(req)
+	resp, err := p.client.Do(req)
 
 	// time to response headers, the body drain is not included
 	result.LatencyMs = time.Since(startedAt).Milliseconds()
 
 	if err != nil {
 		// aborted by shutdown, not a real failure
-		if w.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 
-		fmt.Printf("Check %v failed, err: %v\n", job.Name, err)
+		p.log.WarnContext(ctx, "check failed", "monitor", job.Name, "err", withoutURL(err))
 
 		result.Err = err
-		w.save(job.Name, result)
+		p.save(ctx, job.Name, result)
 
 		return
 	}
@@ -132,22 +111,31 @@ func (w Worker) check(job monitor.Monitor) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodyDrain))
 	_ = resp.Body.Close()
 
-	fmt.Printf("Check done on %v\n", job.Name)
+	p.log.DebugContext(ctx, "check done", "monitor", job.Name, "status", resp.StatusCode)
 
 	result.StatusCode = resp.StatusCode
 	result.Success = resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadRequest
 
-	w.save(job.Name, result)
+	p.save(ctx, job.Name, result)
 }
 
 // save ignores cancellation so a finished check is still stored on shutdown
-func (w Worker) save(name string, result monitor.CheckResult) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), saveTimeout)
+func (p Pool) save(ctx context.Context, name string, result monitor.CheckResult) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 
-	if err := w.db.SaveCheck(ctx, result); err != nil {
-		fmt.Printf("Save check %v failed, err: %v\n", name, err)
+	if err := p.db.SaveCheck(ctx, result); err != nil {
+		p.log.ErrorContext(ctx, "saving check failed", "monitor", name, "err", err)
 	}
+}
+
+// withoutURL drops the url from request errors
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return urlErr.Err
+	}
+
+	return err
 }
 
 func newClient(timeout time.Duration) *http.Client {

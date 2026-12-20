@@ -3,10 +3,13 @@ package worker
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +18,12 @@ import (
 )
 
 type fakeSaver struct {
+	mu    sync.Mutex
 	saved []monitor.CheckResult
+}
+
+func newTestPool(client *http.Client, in <-chan monitor.Monitor, db checkSaver, workers int) Pool {
+	return Pool{workers: workers, in: in, db: db, client: client, log: slog.New(slog.DiscardHandler)}
 }
 
 // SaveCheck fails on a cancelled context, like the real database does.
@@ -23,6 +31,9 @@ func (f *fakeSaver) SaveCheck(ctx context.Context, r monitor.CheckResult) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
 	f.saved = append(f.saved, r)
 
@@ -88,16 +99,16 @@ func TestWorkerStoresChecks(t *testing.T) {
 			defer cancel()
 
 			saver := &fakeSaver{}
-			w := NewWorker(ctx, 1, srv.Client(), nil, saver)
+			p := newTestPool(srv.Client(), nil, saver, 1)
 			job := monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL}
 			if tt.url != "" {
 				job.URL = tt.url
 			}
 
 			if tt.saveOnly {
-				w.save(job.Name, monitor.CheckResult{MonitorID: job.ID, Success: true, StatusCode: tt.status})
+				p.save(ctx, job.Name, monitor.CheckResult{MonitorID: job.ID, Success: true, StatusCode: tt.status})
 			} else {
-				w.check(job)
+				p.check(ctx, job)
 			}
 
 			// timing fields are not deterministic and error text is not under test
@@ -121,7 +132,7 @@ func TestWorkerStoresChecks(t *testing.T) {
 	}
 }
 
-func TestWorkReturns(t *testing.T) {
+func TestRunReturns(t *testing.T) {
 	t.Parallel()
 
 	const exitTimeout = 5 * time.Second
@@ -149,12 +160,12 @@ func TestWorkReturns(t *testing.T) {
 				cancel()
 			}
 
-			w := NewWorker(ctx, 1, &http.Client{}, ch, &fakeSaver{})
+			p := newTestPool(&http.Client{}, ch, &fakeSaver{}, 2)
 			done := make(chan struct{})
 
 			go func() {
 				defer close(done)
-				w.work()
+				p.Run(ctx)
 			}()
 
 			var got bool
@@ -166,7 +177,7 @@ func TestWorkReturns(t *testing.T) {
 			}
 
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("work returned = %v, want %v", got, tt.want)
+				t.Errorf("run returned = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -237,8 +248,8 @@ func TestCheckBoundsBodyDrain(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 			})}
 
-			w := NewWorker(t.Context(), 1, client, nil, &fakeSaver{})
-			w.check(monitor.Monitor{ID: 7, Name: "Test", URL: "http://example.invalid"})
+			p := newTestPool(client, nil, &fakeSaver{}, 1)
+			p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: "http://example.invalid"})
 
 			got := drained{Read: body.read, Closed: body.closed}
 			if !reflect.DeepEqual(got, tt.want) {
@@ -280,13 +291,134 @@ func TestCheckOpensNewConnection(t *testing.T) {
 			srv.Start()
 			defer srv.Close()
 
-			w := NewWorker(t.Context(), 1, newClient(clientTimeout), nil, &fakeSaver{})
+			p := newTestPool(newClient(clientTimeout), nil, &fakeSaver{}, 1)
 			for range tt.checks {
-				w.check(monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL})
+				p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL})
 			}
 
 			if got := conns.Load(); got != tt.want {
 				t.Errorf("connections = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunProcessesJobs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		workers int
+		jobs    int
+		want    []int64
+	}{
+		{name: "no jobs", workers: 3},
+		{name: "one worker", workers: 1, jobs: 4, want: []int64{1, 2, 3, 4}},
+		{name: "more workers than jobs", workers: 5, jobs: 2, want: []int64{1, 2}},
+		{name: "many jobs across workers", workers: 3, jobs: 20, want: seq(20)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			// closing a buffered channel lets Run drain the queued jobs and return without sleeping
+			in := make(chan monitor.Monitor, tt.jobs)
+			for i := range tt.jobs {
+				in <- monitor.Monitor{ID: int64(i + 1), Name: "Test", URL: srv.URL}
+			}
+
+			close(in)
+
+			saver := &fakeSaver{}
+			newTestPool(srv.Client(), in, saver, tt.workers).Run(t.Context())
+
+			var got []int64
+			for _, r := range saver.saved {
+				got = append(got, r.MonitorID)
+			}
+
+			slices.Sort(got)
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("checked monitors = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func seq(n int) []int64 {
+	out := make([]int64, n)
+	for i := range out {
+		out[i] = int64(i + 1)
+	}
+
+	return out
+}
+
+func TestRunWorkersConcurrent(t *testing.T) {
+	t.Parallel()
+
+	const releaseTimeout = 2 * time.Second
+
+	tests := []struct {
+		name    string
+		workers int
+		want    int32
+	}{
+		{name: "one worker", workers: 1, want: 1},
+		{name: "three workers", workers: 3, want: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var inFlight, peak atomic.Int32
+
+			release := make(chan struct{})
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				n := inFlight.Add(1)
+				defer inFlight.Add(-1)
+
+				for {
+					old := peak.Load()
+					if n <= old || peak.CompareAndSwap(old, n) {
+						break
+					}
+				}
+
+				// hold requests until every worker is busy, or give up if the pool is not concurrent
+				if n == tt.want {
+					close(release)
+				}
+
+				select {
+				case <-release:
+				case <-time.After(releaseTimeout):
+				}
+
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			in := make(chan monitor.Monitor, tt.workers)
+			for i := range tt.workers {
+				in <- monitor.Monitor{ID: int64(i + 1), Name: "Test", URL: srv.URL}
+			}
+
+			close(in)
+
+			newTestPool(srv.Client(), in, &fakeSaver{}, tt.workers).Run(t.Context())
+
+			if got := peak.Load(); got != tt.want {
+				t.Errorf("peak concurrent checks = %d, want %d", got, tt.want)
 			}
 		})
 	}
