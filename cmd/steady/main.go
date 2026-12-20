@@ -33,13 +33,13 @@ func NewServer(handler http.Handler) *http.Server {
 	}
 }
 
-func Run() error {
+func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	cfg, err := config.ReadConfig("config.yaml")
 	if err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	level.Set(cfg.LogLevel)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -64,6 +64,14 @@ func Run() error {
 		return errors.Join(err, db.Close())
 	}
 
+	logger.Info("starting",
+		"monitors", len(monitors),
+		"interval", cfg.Interval,
+		"timeout", cfg.Timeout,
+		"workers", cfg.Workers,
+		"database", cfg.Database,
+	)
+
 	workerChan := make(chan monitor.Monitor, 1)
 
 	var wg sync.WaitGroup
@@ -74,7 +82,7 @@ func Run() error {
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, db, logger)
 	wg.Go(func() { workerPool.Run(ctx) })
 
-	srv := NewServer(api.NewHandler())
+	srv := NewServer(api.NewHandler(logger))
 	serverErr := make(chan error, 1)
 
 	go func() {
@@ -95,6 +103,8 @@ func Run() error {
 
 	logger.Info("shutting down")
 
+	shutdownStart := time.Now()
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
@@ -104,12 +114,20 @@ func Run() error {
 
 	wg.Wait()
 
-	return errors.Join(runErr, db.Close())
+	closeErr := db.Close()
+
+	logger.Info("stopped", "took", time.Since(shutdownStart))
+
+	return errors.Join(runErr, closeErr)
 }
 
 func main() {
-	if err := Run(); err != nil {
-		slog.Error("steady exited", "err", err)
+	var level slog.LevelVar
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level}))
+
+	if err := Run(logger, &level); err != nil {
+		logger.Error("steady exited", "err", err)
 		os.Exit(1)
 	}
 }

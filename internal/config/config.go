@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"time"
@@ -23,6 +24,8 @@ type Config struct {
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
 	Workers  int           `yaml:"workers"`
+	// the zero value is info, so an unset key needs no default
+	LogLevel slog.Level `yaml:"log_level"`
 
 	Monitors []monitor.Monitor `yaml:"monitors"`
 }

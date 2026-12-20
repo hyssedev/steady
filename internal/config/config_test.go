@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,6 +36,9 @@ func TestParse(t *testing.T) {
 	workers := want
 	workers.Workers = 10
 
+	debug := want
+	debug.LogLevel = slog.LevelDebug
+
 	tests := []struct {
 		name    string
 		data    string
@@ -55,6 +59,21 @@ func TestParse(t *testing.T) {
 			name: "custom workers",
 			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nworkers: 10", 1),
 			want: workers,
+		},
+		{
+			name: "debug log level",
+			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nlog_level: debug", 1),
+			want: debug,
+		},
+		{
+			name: "log level is case insensitive",
+			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nlog_level: DEBUG", 1),
+			want: debug,
+		},
+		{
+			name:    "invalid log level",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nlog_level: loud", 1),
+			wantErr: true,
 		},
 		{
 			name:    "negative workers",
