@@ -24,7 +24,6 @@ import (
 const (
 	readHeaderTimeout = 5 * time.Second
 	shutdownTimeout   = 10 * time.Second
-	workerCount       = 3
 )
 
 func NewServer(handler http.Handler) *http.Server {
@@ -72,7 +71,7 @@ func Run() error {
 	sched := scheduler.New(cfg.Interval, monitors, workerChan)
 	wg.Go(func() { sched.Run(ctx) })
 
-	workerPool := worker.New(workerCount, cfg.Timeout, workerChan, db, logger)
+	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, db, logger)
 	wg.Go(func() { workerPool.Run(ctx) })
 
 	srv := NewServer(api.NewHandler())

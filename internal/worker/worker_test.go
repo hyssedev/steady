@@ -423,3 +423,35 @@ func TestRunWorkersConcurrent(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckSendsUserAgent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "identifies the checker", want: userAgent},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got atomic.Value
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got.Store(r.UserAgent())
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			p := newTestPool(srv.Client(), nil, &fakeSaver{}, 1)
+			p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL})
+
+			if !reflect.DeepEqual(got.Load(), tt.want) {
+				t.Errorf("user agent = %v, want %q", got.Load(), tt.want)
+			}
+		})
+	}
+}

@@ -11,13 +11,18 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-const defaultDatabase = "steady.db"
+const (
+	defaultDatabase = "steady.db"
+	defaultWorkers  = 3
+	maxWorkers      = 64
+)
 
 type Config struct {
 	Listen   string        `yaml:"listen"`
 	Database string        `yaml:"database"`
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
+	Workers  int           `yaml:"workers"`
 
 	Monitors []monitor.Monitor `yaml:"monitors"`
 }
@@ -42,6 +47,10 @@ func parse(data []byte) (Config, error) {
 		cfg.Database = defaultDatabase
 	}
 
+	if cfg.Workers == 0 {
+		cfg.Workers = defaultWorkers
+	}
+
 	if err := validate(cfg); err != nil {
 		return Config{}, err
 	}
@@ -62,6 +71,10 @@ func validate(cfg Config) error {
 
 	if cfg.Timeout <= 0 {
 		errs = append(errs, errors.New("timeout must be greater than zero"))
+	}
+
+	if cfg.Workers < 1 || cfg.Workers > maxWorkers {
+		errs = append(errs, fmt.Errorf("workers must be between 1 and %d", maxWorkers))
 	}
 
 	errs = append(errs, validateMonitors(cfg.Monitors))

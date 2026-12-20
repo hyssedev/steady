@@ -26,10 +26,14 @@ func TestParse(t *testing.T) {
 		Database: "steady.db",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
+		Workers:  3,
 		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	custom := want
 	custom.Database = "data/custom.db"
+
+	workers := want
+	workers.Workers = 10
 
 	tests := []struct {
 		name    string
@@ -46,6 +50,21 @@ func TestParse(t *testing.T) {
 			name: "custom database path",
 			data: strings.Replace(validConfig, "listen: \":8080\"", "listen: \":8080\"\ndatabase: data/custom.db", 1),
 			want: custom,
+		},
+		{
+			name: "custom workers",
+			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nworkers: 10", 1),
+			want: workers,
+		},
+		{
+			name:    "negative workers",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nworkers: -1", 1),
+			wantErr: true,
+		},
+		{
+			name:    "too many workers",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nworkers: 65", 1),
+			wantErr: true,
 		},
 		{
 			name:    "malformed yaml",
@@ -158,6 +177,7 @@ func TestReadConfig(t *testing.T) {
 		Database: "steady.db",
 		Interval: time.Minute,
 		Timeout:  5 * time.Second,
+		Workers:  3,
 		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	tests := []struct {

@@ -17,6 +17,9 @@ import (
 const (
 	saveTimeout = 5 * time.Second
 
+	// lets operators recognize and allowlist the checker
+	userAgent = "Steady/1.0"
+
 	// bounds how much of a response body is read so an endless one can't hold a worker
 	maxBodyDrain = 64 << 10
 )
@@ -88,6 +91,8 @@ func (p Pool) check(ctx context.Context, job monitor.Monitor) {
 
 		return
 	}
+
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := p.client.Do(req)
 
