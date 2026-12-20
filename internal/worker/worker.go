@@ -11,7 +11,12 @@ import (
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
-const saveTimeout = 5 * time.Second
+const (
+	saveTimeout = 5 * time.Second
+
+	// bounds how much of a response body is read so an endless one can't hold a worker
+	maxBodyDrain = 64 << 10
+)
 
 type checkSaver interface {
 	SaveCheck(ctx context.Context, r monitor.CheckResult) error
@@ -79,7 +84,11 @@ func NewWorker(
 func (w Worker) work() {
 	for {
 		select {
-		case job := <-w.channel:
+		case job, ok := <-w.channel:
+			if !ok {
+				return
+			}
+
 			w.check(job)
 		case <-w.ctx.Done():
 			return
@@ -89,20 +98,22 @@ func (w Worker) work() {
 
 func (w Worker) check(job monitor.Monitor) {
 	startedAt := time.Now()
+	result := monitor.CheckResult{MonitorID: job.ID, CheckedAt: startedAt}
 
 	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, job.URL, nil)
 	if err != nil {
 		fmt.Printf("Error creating request for job %v\n", job.Name)
+
+		result.Err = fmt.Errorf("creating request: %w", err)
+		w.save(job.Name, result)
+
 		return
 	}
 
 	resp, err := w.client.Do(req)
 
-	result := monitor.CheckResult{
-		MonitorID: job.ID,
-		CheckedAt: startedAt,
-		LatencyMs: time.Since(startedAt).Milliseconds(),
-	}
+	// time to response headers, the body drain is not included
+	result.LatencyMs = time.Since(startedAt).Milliseconds()
 
 	if err != nil {
 		// aborted by shutdown, not a real failure
@@ -118,8 +129,8 @@ func (w Worker) check(job monitor.Monitor) {
 		return
 	}
 
-	_, _ = io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodyDrain))
+	_ = resp.Body.Close()
 
 	fmt.Printf("Check done on %v\n", job.Name)
 
@@ -140,7 +151,16 @@ func (w Worker) save(name string, result monitor.CheckResult) {
 }
 
 func newClient(timeout time.Duration) *http.Client {
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		// a fresh connection per check so latency includes dns, tcp and tls and a stale keep-alive can't fail a check
+		DisableKeepAlives: true,
+		// the body is discarded, so skip decompressing it
+		DisableCompression: true,
+	}
+
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: transport,
 	}
 }
