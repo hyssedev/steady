@@ -38,7 +38,6 @@ func newHandler(
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", noDirListing(http.FileServerFS(static))))
-	mux.HandleFunc("GET /api/monitors", h.listMonitors)
 
 	return middleware.PanicRecover(logger, mux), nil
 }
