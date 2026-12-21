@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,11 +110,38 @@ func TestIndexPage(t *testing.T) {
 			wantContains: "Checks run every 30 s",
 		},
 		{
+			name:   "footer shows when the newest check ran",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{
+					Monitor:       monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"},
+					LastCheckedAt: testNow().Add(-90 * time.Second),
+				},
+				{
+					Monitor:       monitor.Monitor{ID: 2, Name: "b", URL: "https://b.com"},
+					LastCheckedAt: testNow().Add(-8 * time.Second),
+				},
+			}},
+			wantCode:     http.StatusOK,
+			wantContains: `<time datetime="2026-12-21T12:51:31Z" title="Dec 21, 2026, 12:51:31 UTC">8 s ago</time>`,
+		},
+		{
+			name:   "footer has no updated text before the first check",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{
+				statuses: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}}},
+			},
+			wantCode:     http.StatusOK,
+			wantContains: "Checks run every 30 s &middot; times in UTC",
+		},
+		{
 			name:         "footer",
 			method:       http.MethodGet,
 			path:         "/",
 			wantCode:     http.StatusOK,
-			wantContains: "&copy; " + strconv.Itoa(time.Now().Year()) + " Steady",
+			wantContains: "&copy; 2026 Steady",
 		},
 		{
 			name:         "links the stylesheet and script",
@@ -397,6 +423,35 @@ func TestFormatInterval(t *testing.T) {
 
 			if got := formatInterval(tt.input); got != tt.want {
 				t.Errorf("formatInterval(%v) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormatAgo(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input time.Duration
+		want  string
+	}{
+		{name: "negative is clock skew", input: -5 * time.Second, want: "just now"},
+		{name: "under a second", input: 400 * time.Millisecond, want: "just now"},
+		{name: "seconds", input: 8 * time.Second, want: "8 s ago"},
+		{name: "just under a minute", input: 59 * time.Second, want: "59 s ago"},
+		{name: "a minute", input: time.Minute, want: "1 min ago"},
+		{name: "minutes", input: 12*time.Minute + 30*time.Second, want: "12 min ago"},
+		{name: "hours", input: 3*time.Hour + 59*time.Minute, want: "3 h ago"},
+		{name: "days", input: 49 * time.Hour, want: "2 d ago"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := formatAgo(tt.input); got != tt.want {
+				t.Errorf("formatAgo(%v) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

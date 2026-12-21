@@ -35,6 +35,7 @@ type handlers struct {
 	tmpl  *template.Template
 
 	interval time.Duration
+	now      func() time.Time
 }
 
 type monitorJSON struct {
@@ -119,17 +120,64 @@ type pageView struct {
 	Services    []serviceView
 	Year        int
 	Interval    string
+	Updated     *updatedView
 }
 
-func toPageView(services []serviceView, year int, interval time.Duration) pageView {
+type updatedView struct {
+	ISO   string
+	Title string
+	Ago   string
+}
+
+func toPageView(services []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
 	state, text := overallStatus(services)
 
 	return pageView{
 		StatusState: state,
 		StatusText:  text,
 		Services:    services,
-		Year:        year,
+		Year:        now.Year(),
 		Interval:    formatInterval(interval),
+		Updated:     toUpdatedView(latest, now),
+	}
+}
+
+func toUpdatedView(latest, now time.Time) *updatedView {
+	if latest.IsZero() {
+		return nil
+	}
+
+	return &updatedView{
+		ISO:   latest.UTC().Format(time.RFC3339),
+		Title: latest.UTC().Format("Jan 2, 2006, 15:04:05") + " UTC",
+		Ago:   formatAgo(now.Sub(latest)),
+	}
+}
+
+func latestCheck(statuses []monitor.Status) time.Time {
+	var latest time.Time
+
+	for i := range statuses {
+		if statuses[i].LastCheckedAt.After(latest) {
+			latest = statuses[i].LastCheckedAt
+		}
+	}
+
+	return latest
+}
+
+func formatAgo(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		return "just now"
+	case d < time.Minute:
+		return strconv.FormatInt(int64(d/time.Second), 10) + " s ago"
+	case d < time.Hour:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + " min ago"
+	case d < day:
+		return strconv.FormatInt(int64(d/time.Hour), 10) + " h ago"
+	default:
+		return strconv.FormatInt(int64(d/day), 10) + " d ago"
 	}
 }
 
@@ -282,7 +330,7 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now()
+	now := h.now()
 	since := statsSince(now)
 
 	stats, err := h.store.DailyStats(r.Context(), since)
@@ -305,7 +353,11 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
 
-	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, now.Year(), h.interval)); err != nil {
+	if err = h.tmpl.ExecuteTemplate(
+		&buf,
+		"index.html",
+		toPageView(services, now, h.interval, latestCheck(statuses)),
+	); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
 

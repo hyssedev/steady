@@ -43,7 +43,7 @@
     </main>
 
     <footer>
-      <span>Checks run every {{.Interval}} &middot; times in UTC</span>
+      <span>Checks run every {{.Interval}}{{with .Updated}} &middot; updated <time datetime="{{.ISO}}" title="{{.Title}}">{{.Ago}}</time>{{end}} &middot; times in UTC</span>
       <span>&copy; {{.Year}} Steady</span>
     </footer>
   </div>

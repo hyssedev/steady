@@ -14,6 +14,15 @@ import (
 )
 
 func NewHandler(logger *slog.Logger, store monitorStore, interval time.Duration) (http.Handler, error) {
+	return newHandler(logger, store, interval, time.Now)
+}
+
+func newHandler(
+	logger *slog.Logger,
+	store monitorStore,
+	interval time.Duration,
+	now func() time.Time,
+) (http.Handler, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -24,7 +33,7 @@ func NewHandler(logger *slog.Logger, store monitorStore, interval time.Duration)
 		return nil, fmt.Errorf("static files: %w", err)
 	}
 
-	h := handlers{log: logger, store: store, tmpl: tmpl, interval: interval}
+	h := handlers{log: logger, store: store, tmpl: tmpl, interval: interval, now: now}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)

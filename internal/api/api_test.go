@@ -15,6 +15,10 @@ import (
 
 const testInterval = 30 * time.Second
 
+func testNow() time.Time {
+	return time.Date(2026, time.December, 21, 12, 51, 39, 0, time.UTC)
+}
+
 type fakeStore struct {
 	statuses []monitor.Status
 	stats    []monitor.DayStats
@@ -33,7 +37,7 @@ func (f fakeStore) DailyStats(context.Context, time.Time) ([]monitor.DayStats, e
 func newTestHandler(t *testing.T, store monitorStore) http.Handler {
 	t.Helper()
 
-	handler, err := NewHandler(slog.New(slog.DiscardHandler), store, testInterval)
+	handler, err := newHandler(slog.New(slog.DiscardHandler), store, testInterval, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
