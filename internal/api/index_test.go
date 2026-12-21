@@ -111,11 +111,11 @@ func TestIndexPage(t *testing.T) {
 			wantContains: "&copy; " + strconv.Itoa(time.Now().Year()) + " Steady",
 		},
 		{
-			name:         "refreshes itself",
+			name:         "links the stylesheet and script",
 			method:       http.MethodGet,
 			path:         "/",
 			wantCode:     http.StatusOK,
-			wantContains: "setInterval(refresh, refreshMs)",
+			wantContains: `<script src="/static/app.js" defer>`,
 		},
 		{
 			name:     "store failure",
@@ -144,6 +144,53 @@ func TestIndexPage(t *testing.T) {
 
 			if !strings.Contains(rec.Body.String(), tt.wantContains) {
 				t.Errorf("%s %s body does not contain %q", tt.method, tt.path, tt.wantContains)
+			}
+		})
+	}
+}
+
+func TestStaticFiles(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		path         string
+		wantCode     int
+		wantType     string
+		wantContains string
+	}{
+		{
+			name:         "stylesheet",
+			path:         "/static/app.css",
+			wantCode:     http.StatusOK,
+			wantType:     "text/css",
+			wantContains: ".services",
+		},
+		{
+			name: "script", path: "/static/app.js", wantCode: http.StatusOK,
+			wantType: "text/javascript", wantContains: "setInterval(refresh, refreshMs)",
+		},
+		{name: "missing file", path: "/static/nope.js", wantCode: http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			newTestHandler(t, fakeStore{}).ServeHTTP(
+				rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil))
+
+			if rec.Code != tt.wantCode {
+				t.Fatalf("GET %s status = %d, want %d", tt.path, rec.Code, tt.wantCode)
+			}
+
+			if !strings.HasPrefix(rec.Header().Get("Content-Type"), tt.wantType) {
+				t.Errorf("Content-Type = %q, want prefix %q", rec.Header().Get("Content-Type"), tt.wantType)
+			}
+
+			if !strings.Contains(rec.Body.String(), tt.wantContains) {
+				t.Errorf("body does not contain %q", tt.wantContains)
 			}
 		})
 	}
