@@ -24,11 +24,16 @@
       <ul class="services">
         {{range .Services}}
         <li class="service">
-          <span class="dot {{.State}}" role="img" aria-label="{{.Label}}"></span>
-          <span class="name">{{.Name}}</span>
-          <span class="host">{{.Host}}</span>
-          <span class="meta {{.State}}">{{.Meta}}</span>
-          <span class="uptime">{{.Uptime}}</span>
+          <div class="service-head">
+            <span class="dot {{.State}}" role="img" aria-label="{{.Label}}"></span>
+            <span class="name">{{.Name}}</span>
+            <span class="host">{{.Host}}</span>
+            <span class="meta {{.State}}">{{.Meta}}</span>
+            <span class="uptime">{{.Uptime}}</span>
+          </div>
+          <div class="bars" role="group" aria-label="Daily availability over the last 90 days{{if .Uptime}}, {{.Uptime}} uptime{{end}}">
+            {{range .Bars}}<i class="{{.Class}}" role="img" aria-label="{{.Label}}" data-tip="{{.Label}}"></i>{{end}}
+          </div>
         </li>
         {{end}}
       </ul>

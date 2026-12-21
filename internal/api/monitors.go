@@ -19,6 +19,9 @@ const (
 	day       = 24 * time.Hour
 
 	fullUptime = 10_000 // hundredths of a percent
+
+	// a day with at least this share of failed checks counts as an outage
+	outagePercent = 5
 )
 
 type monitorStore interface {
@@ -100,6 +103,12 @@ type serviceView struct {
 	Meta  string
 
 	Uptime string
+	Bars   []barView
+}
+
+type barView struct {
+	Class string
+	Label string
 }
 
 type pageView struct {
@@ -143,22 +152,63 @@ type checkTotals struct {
 	failed int
 }
 
-func uptimeByMonitor(stats []monitor.DayStats) map[int64]string {
-	totals := make(map[int64]checkTotals)
+func groupDays(stats []monitor.DayStats) map[int64][]monitor.DayStats {
+	days := make(map[int64][]monitor.DayStats)
 
 	for i := range stats {
-		t := totals[stats[i].MonitorID]
-		t.checks += stats[i].Checks
-		t.failed += stats[i].Failed
-		totals[stats[i].MonitorID] = t
+		days[stats[i].MonitorID] = append(days[stats[i].MonitorID], stats[i])
 	}
 
-	uptime := make(map[int64]string, len(totals))
-	for id, t := range totals {
-		uptime[id] = formatUptime(t)
+	return days
+}
+
+func totalsOf(days []monitor.DayStats) checkTotals {
+	var t checkTotals
+
+	for i := range days {
+		t.checks += days[i].Checks
+		t.failed += days[i].Failed
 	}
 
-	return uptime
+	return t
+}
+
+// days must be sorted, as DailyStats returns them
+func buildBars(days []monitor.DayStats, since time.Time) []barView {
+	bars := make([]barView, statsDays)
+	next := 0
+
+	for i := range bars {
+		date := since.AddDate(0, 0, i)
+
+		for next < len(days) && days[next].Day.Before(date) {
+			next++
+		}
+
+		if next < len(days) && days[next].Day.Equal(date) {
+			bars[i] = toBarView(date, days[next])
+			next++
+
+			continue
+		}
+
+		bars[i] = barView{Class: stateNone, Label: date.Format("Jan 2") + " · No data"}
+	}
+
+	return bars
+}
+
+func toBarView(date time.Time, d monitor.DayStats) barView {
+	label := date.Format("Jan 2") + " · " + formatUptime(checkTotals{checks: d.Checks, failed: d.Failed})
+
+	switch {
+	case d.Failed == 0:
+		return barView{Class: "ok", Label: label}
+	case d.Failed*100 >= d.Checks*outagePercent:
+		return barView{Class: stateDown, Label: label + " · outage"}
+	default:
+		return barView{Class: "warn", Label: label + " · some checks failed"}
+	}
 }
 
 // rounded down, so an outage never reads as a clean 100%
@@ -211,8 +261,9 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	since := statsSince(now)
 
-	stats, err := h.store.DailyStats(r.Context(), statsSince(now))
+	stats, err := h.store.DailyStats(r.Context(), since)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "loading daily stats failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
@@ -220,12 +271,13 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uptime := uptimeByMonitor(stats)
+	days := groupDays(stats)
 
 	services := make([]serviceView, len(statuses))
 	for i := range statuses {
 		services[i] = toServiceView(&statuses[i])
-		services[i].Uptime = uptime[statuses[i].ID]
+		services[i].Uptime = formatUptime(totalsOf(days[statuses[i].ID]))
+		services[i].Bars = buildBars(days[statuses[i].ID], since)
 	}
 
 	// rendered to a buffer first so a template error can still become a clean 500

@@ -132,6 +132,16 @@ func TestIndexPage(t *testing.T) {
 			wantContains: "99.50%",
 		},
 		{
+			name:   "service row has a bars group",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}},
+			}},
+			wantCode:     http.StatusOK,
+			wantContains: `aria-label="Daily availability over the last 90 days">`,
+		},
+		{
 			name:     "stats failure",
 			method:   http.MethodGet,
 			path:     "/",
@@ -271,6 +281,88 @@ func TestStatsSince(t *testing.T) {
 
 			if got := statsSince(tt.input); !got.Equal(tt.want) {
 				t.Errorf("statsSince(%v) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildBars(t *testing.T) {
+	t.Parallel()
+
+	since := time.Date(2026, time.September, 23, 0, 0, 0, 0, time.UTC)
+	day := func(offset, checks, failed int) monitor.DayStats {
+		return monitor.DayStats{MonitorID: 1, Day: since.AddDate(0, 0, offset), Checks: checks, Failed: failed}
+	}
+
+	tests := []struct {
+		name  string
+		input []monitor.DayStats
+		want  map[int]barView
+	}{
+		{
+			name: "no data at all",
+			want: map[int]barView{
+				0:  {Class: "none", Label: "Sep 23 · No data"},
+				89: {Class: "none", Label: "Dec 21 · No data"},
+			},
+		},
+		{
+			name:  "clean day",
+			input: []monitor.DayStats{day(0, 100, 0)},
+			want: map[int]barView{
+				0: {Class: "ok", Label: "Sep 23 · 100%"},
+				1: {Class: "none", Label: "Sep 24 · No data"},
+			},
+		},
+		{
+			name:  "a few failures",
+			input: []monitor.DayStats{day(1, 200, 1)},
+			want:  map[int]barView{1: {Class: "warn", Label: "Sep 24 · 99.50% · some checks failed"}},
+		},
+		{
+			name:  "just under the outage threshold",
+			input: []monitor.DayStats{day(2, 100, 4)},
+			want:  map[int]barView{2: {Class: "warn", Label: "Sep 25 · 96.00% · some checks failed"}},
+		},
+		{
+			name:  "at the outage threshold",
+			input: []monitor.DayStats{day(2, 100, 5)},
+			want:  map[int]barView{2: {Class: "down", Label: "Sep 25 · 95.00% · outage"}},
+		},
+		{
+			name:  "gaps stay no data and days keep their position",
+			input: []monitor.DayStats{day(0, 10, 0), day(7, 10, 0)},
+			want: map[int]barView{
+				0: {Class: "ok", Label: "Sep 23 · 100%"},
+				6: {Class: "none", Label: "Sep 29 · No data"},
+				7: {Class: "ok", Label: "Sep 30 · 100%"},
+			},
+		},
+		{
+			name:  "days before the window are skipped",
+			input: []monitor.DayStats{day(-3, 10, 10), day(0, 10, 0)},
+			want:  map[int]barView{0: {Class: "ok", Label: "Sep 23 · 100%"}},
+		},
+		{
+			name:  "today is the last bar",
+			input: []monitor.DayStats{day(89, 10, 0)},
+			want:  map[int]barView{89: {Class: "ok", Label: "Dec 21 · 100%"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := buildBars(tt.input, since)
+			if len(got) != statsDays {
+				t.Fatalf("buildBars() returned %d bars, want %d", len(got), statsDays)
+			}
+
+			for i, want := range tt.want {
+				if got[i] != want {
+					t.Errorf("bar %d = %+v, want %+v", i, got[i], want)
+				}
 			}
 		})
 	}
