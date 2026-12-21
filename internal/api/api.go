@@ -1,17 +1,26 @@
 package api
 
 import (
+	"fmt"
+	"html/template"
 	"log/slog"
 	"net/http"
 
 	"github.com/hyssedev/steady/internal/api/middleware"
+	"github.com/hyssedev/steady/internal/api/web"
 )
 
-func NewHandler(logger *slog.Logger, store monitorLister) http.Handler {
-	mux := http.NewServeMux()
+func NewHandler(logger *slog.Logger, store monitorLister) (http.Handler, error) {
+	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse templates: %w", err)
+	}
 
-	h := handlers{log: logger, store: store}
+	h := handlers{log: logger, store: store, tmpl: tmpl}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", h.index)
 	mux.HandleFunc("GET /api/monitors", h.listMonitors)
 
-	return middleware.PanicRecover(logger, mux)
+	return middleware.PanicRecover(logger, mux), nil
 }

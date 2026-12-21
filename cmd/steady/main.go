@@ -64,6 +64,11 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		return errors.Join(err, db.Close())
 	}
 
+	handler, err := api.NewHandler(logger, db)
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+
 	logger.Info("starting",
 		"monitors", len(monitors),
 		"interval", cfg.Interval,
@@ -93,7 +98,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, resultChan, logger)
 	wg.Go(func() { workerPool.Run(workerCtx) })
 
-	srv := NewServer(api.NewHandler(logger, db))
+	srv := NewServer(handler)
 	serverErr := make(chan error, 1)
 
 	go func() {

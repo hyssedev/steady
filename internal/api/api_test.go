@@ -22,6 +22,17 @@ func (f fakeStore) ListStatuses(context.Context) ([]monitor.Status, error) {
 	return f.statuses, f.err
 }
 
+func newTestHandler(t *testing.T, store monitorLister) http.Handler {
+	t.Helper()
+
+	handler, err := NewHandler(slog.New(slog.DiscardHandler), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return handler
+}
+
 func TestNewHandlerRoutes(t *testing.T) {
 	t.Parallel()
 
@@ -106,7 +117,7 @@ func TestNewHandlerRoutes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			handler := NewHandler(slog.New(slog.DiscardHandler), tt.store)
+			handler := newTestHandler(t, tt.store)
 
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil))
