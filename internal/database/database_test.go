@@ -397,3 +397,121 @@ func TestListStatuses(t *testing.T) {
 		})
 	}
 }
+
+func TestDailyStats(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	day1 := day0.Add(24 * time.Hour)
+	oneMonitor := []monitor.Monitor{{Name: "A", URL: "https://a.example.com"}}
+
+	tests := []struct {
+		name    string
+		sync    []monitor.Monitor
+		checks  []monitor.CheckResult
+		since   time.Time
+		closeDB bool
+		want    []monitor.DayStats
+		wantErr bool
+	}{
+		{
+			name:  "no checks",
+			sync:  oneMonitor,
+			since: day0,
+			want:  []monitor.DayStats{},
+		},
+		{
+			name: "counts total and failed per day",
+			sync: oneMonitor,
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)},
+				{MonitorID: 1, CheckedAt: day1.Add(time.Hour), Success: true},
+			},
+			since: day0,
+			want: []monitor.DayStats{
+				{MonitorID: 1, Day: day0, Checks: 2, Failed: 1},
+				{MonitorID: 1, Day: day1, Checks: 1},
+			},
+		},
+		{
+			name: "midnight belongs to the new day",
+			sync: oneMonitor,
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day1.Add(-time.Millisecond), Success: true},
+				{MonitorID: 1, CheckedAt: day1, Success: true},
+			},
+			since: day0,
+			want: []monitor.DayStats{
+				{MonitorID: 1, Day: day0, Checks: 1},
+				{MonitorID: 1, Day: day1, Checks: 1},
+			},
+		},
+		{
+			name: "monitors are not mixed, ordered by monitor then day",
+			sync: []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			},
+			checks: []monitor.CheckResult{
+				{MonitorID: 2, CheckedAt: day0.Add(time.Hour)},
+				{MonitorID: 1, CheckedAt: day1.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+			},
+			since: day0,
+			want: []monitor.DayStats{
+				{MonitorID: 1, Day: day0, Checks: 1},
+				{MonitorID: 1, Day: day1, Checks: 1},
+				{MonitorID: 2, Day: day0, Checks: 1, Failed: 1},
+			},
+		},
+		{
+			name: "checks before since are left out",
+			sync: oneMonitor,
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day1.Add(time.Hour), Success: true},
+			},
+			since: day1,
+			want:  []monitor.DayStats{{MonitorID: 1, Day: day1, Checks: 1}},
+		},
+		{
+			name:    "closed database",
+			closeDB: true,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "daily.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			if _, err := db.SyncMonitors(t.Context(), tt.sync); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), tt.checks); err != nil {
+				t.Fatal(err)
+			}
+
+			if tt.closeDB {
+				db.db.Close()
+			}
+
+			got, err := db.DailyStats(t.Context(), tt.since)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("DailyStats() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("DailyStats() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

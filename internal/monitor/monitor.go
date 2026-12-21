@@ -27,3 +27,11 @@ type Status struct {
 	LastLatencyMs  int64
 	LastError      string
 }
+
+// DayStats counts one monitor's checks in one UTC day.
+type DayStats struct {
+	MonitorID int64
+	Day       time.Time
+	Checks    int
+	Failed    int
+}

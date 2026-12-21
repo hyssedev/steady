@@ -46,3 +46,11 @@ const listStatusesQuery = `
 			SELECT id FROM checks WHERE monitor_id = m.id ORDER BY checked_at DESC LIMIT 1
 		)
 		ORDER BY m.id;`
+
+// day buckets are integer divisions of the millisecond timestamp, so they are UTC days
+const dailyStatsQuery = `
+		SELECT monitor_id, checked_at / ? AS day, COUNT(*), COUNT(*) - SUM(success)
+		FROM checks
+		WHERE checked_at >= ?
+		GROUP BY monitor_id, day
+		ORDER BY monitor_id, day;`

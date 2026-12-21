@@ -15,6 +15,8 @@ import (
 // wal + synchronous=normal: no fsync per commit
 const pragmas = "_foreign_keys=on&_journal_mode=WAL&_synchronous=NORMAL"
 
+const dayMs = int64(24 * time.Hour / time.Millisecond)
+
 type Database struct {
 	db          *sql.DB
 	insertCheck *sql.Stmt
@@ -164,6 +166,36 @@ func (d Database) ListStatuses(ctx context.Context) ([]monitor.Status, error) {
 	}
 
 	return statuses, nil
+}
+
+func (d Database) DailyStats(ctx context.Context, since time.Time) ([]monitor.DayStats, error) {
+	rows, err := d.db.QueryContext(ctx, dailyStatsQuery, dayMs, since.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("daily stats: %w", err)
+	}
+	defer rows.Close()
+
+	stats := []monitor.DayStats{}
+
+	for rows.Next() {
+		var (
+			s   monitor.DayStats
+			day int64
+		)
+
+		if err = rows.Scan(&s.MonitorID, &day, &s.Checks, &s.Failed); err != nil {
+			return nil, fmt.Errorf("scan daily stats: %w", err)
+		}
+
+		s.Day = time.UnixMilli(day * dayMs).UTC()
+		stats = append(stats, s)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("daily stats: %w", err)
+	}
+
+	return stats, nil
 }
 
 func connect(ctx context.Context, path string) (*sql.DB, error) {
