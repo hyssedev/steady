@@ -105,6 +105,13 @@ ul { list-style: none; margin: 32px 0 0; padding: 0; }
 
 .meta.down { color: var(--down-text); }
 
+.uptime {
+  min-width: 58px;
+  text-align: right;
+  font: 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
 footer {
   display: flex;
   justify-content: flex-end;

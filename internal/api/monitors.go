@@ -14,13 +14,21 @@ import (
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
-type monitorLister interface {
+const (
+	statsDays = 90
+	day       = 24 * time.Hour
+
+	fullUptime = 10_000 // hundredths of a percent
+)
+
+type monitorStore interface {
 	ListStatuses(ctx context.Context) ([]monitor.Status, error)
+	DailyStats(ctx context.Context, since time.Time) ([]monitor.DayStats, error)
 }
 
 type handlers struct {
 	log   *slog.Logger
-	store monitorLister
+	store monitorStore
 	tmpl  *template.Template
 }
 
@@ -90,6 +98,8 @@ type serviceView struct {
 	State string
 	Label string
 	Meta  string
+
+	Uptime string
 }
 
 type pageView struct {
@@ -128,6 +138,49 @@ func overallStatus(services []serviceView) (string, string) {
 	}
 }
 
+type checkTotals struct {
+	checks int
+	failed int
+}
+
+func uptimeByMonitor(stats []monitor.DayStats) map[int64]string {
+	totals := make(map[int64]checkTotals)
+
+	for i := range stats {
+		t := totals[stats[i].MonitorID]
+		t.checks += stats[i].Checks
+		t.failed += stats[i].Failed
+		totals[stats[i].MonitorID] = t
+	}
+
+	uptime := make(map[int64]string, len(totals))
+	for id, t := range totals {
+		uptime[id] = formatUptime(t)
+	}
+
+	return uptime
+}
+
+// rounded down, so an outage never reads as a clean 100%
+func formatUptime(t checkTotals) string {
+	if t.checks == 0 {
+		return ""
+	}
+
+	hundredths := (t.checks - t.failed) * fullUptime / t.checks
+	if hundredths == fullUptime {
+		return "100%"
+	}
+
+	return strconv.FormatFloat(float64(hundredths)/100, 'f', 2, 64) + "%"
+}
+
+func statsSince(now time.Time) time.Time {
+	today := now.UTC().Truncate(day)
+
+	return today.AddDate(0, 0, 1-statsDays)
+}
+
 func toServiceView(s *monitor.Status) serviceView {
 	v := serviceView{Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
 
@@ -157,15 +210,28 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now()
+
+	stats, err := h.store.DailyStats(r.Context(), statsSince(now))
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "loading daily stats failed", "err", err)
+		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
+
+		return
+	}
+
+	uptime := uptimeByMonitor(stats)
+
 	services := make([]serviceView, len(statuses))
 	for i := range statuses {
 		services[i] = toServiceView(&statuses[i])
+		services[i].Uptime = uptime[statuses[i].ID]
 	}
 
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
 
-	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, time.Now().Year())); err != nil {
+	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, now.Year())); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
 

@@ -118,6 +118,27 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `<script src="/static/app.js" defer>`,
 		},
 		{
+			name:   "uptime sums the whole window",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{
+				statuses: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}}},
+				stats: []monitor.DayStats{
+					{MonitorID: 1, Day: time.UnixMilli(0), Checks: 100},
+					{MonitorID: 1, Day: time.UnixMilli(0).AddDate(0, 0, 1), Checks: 100, Failed: 1},
+				},
+			},
+			wantCode:     http.StatusOK,
+			wantContains: "99.50%",
+		},
+		{
+			name:     "stats failure",
+			method:   http.MethodGet,
+			path:     "/",
+			store:    fakeStore{statsErr: errors.New("boom")},
+			wantCode: http.StatusInternalServerError,
+		},
+		{
 			name:     "store failure",
 			method:   http.MethodGet,
 			path:     "/",
@@ -192,6 +213,64 @@ func TestStaticFiles(t *testing.T) {
 
 			if !strings.Contains(rec.Body.String(), tt.wantContains) {
 				t.Errorf("body does not contain %q", tt.wantContains)
+			}
+		})
+	}
+}
+
+func TestFormatUptime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input checkTotals
+		want  string
+	}{
+		{name: "no checks has no figure", input: checkTotals{}, want: ""},
+		{name: "no failures", input: checkTotals{checks: 500}, want: "100%"},
+		{name: "one failure in a hundred", input: checkTotals{checks: 100, failed: 1}, want: "99.00%"},
+		{name: "rounds down, never up to 100", input: checkTotals{checks: 100_000, failed: 1}, want: "99.99%"},
+		{name: "two thirds", input: checkTotals{checks: 3, failed: 1}, want: "66.66%"},
+		{name: "everything failed", input: checkTotals{checks: 10, failed: 10}, want: "0.00%"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := formatUptime(tt.input); got != tt.want {
+				t.Errorf("formatUptime(%+v) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStatsSince(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input time.Time
+		want  time.Time
+	}{
+		{
+			name:  "first day of the window is 89 days back, at midnight",
+			input: time.Date(2026, time.December, 21, 15, 30, 0, 0, time.UTC),
+			want:  time.Date(2026, time.September, 23, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:  "uses UTC whatever the local zone",
+			input: time.Date(2026, time.December, 21, 23, 30, 0, 0, time.FixedZone("x", -2*60*60)),
+			want:  time.Date(2026, time.September, 24, 0, 0, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := statsSince(tt.input); !got.Equal(tt.want) {
+				t.Errorf("statsSince(%v) = %v, want %v", tt.input, got, tt.want)
 			}
 		})
 	}

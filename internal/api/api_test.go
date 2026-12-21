@@ -15,14 +15,20 @@ import (
 
 type fakeStore struct {
 	statuses []monitor.Status
+	stats    []monitor.DayStats
 	err      error
+	statsErr error
 }
 
 func (f fakeStore) ListStatuses(context.Context) ([]monitor.Status, error) {
 	return f.statuses, f.err
 }
 
-func newTestHandler(t *testing.T, store monitorLister) http.Handler {
+func (f fakeStore) DailyStats(context.Context, time.Time) ([]monitor.DayStats, error) {
+	return f.stats, f.statsErr
+}
+
+func newTestHandler(t *testing.T, store monitorStore) http.Handler {
 	t.Helper()
 
 	handler, err := NewHandler(slog.New(slog.DiscardHandler), store)

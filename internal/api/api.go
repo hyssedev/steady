@@ -12,7 +12,7 @@ import (
 	"github.com/hyssedev/steady/internal/api/web"
 )
 
-func NewHandler(logger *slog.Logger, store monitorLister) (http.Handler, error) {
+func NewHandler(logger *slog.Logger, store monitorStore) (http.Handler, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
