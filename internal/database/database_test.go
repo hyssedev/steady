@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -41,48 +42,30 @@ func openBench(b *testing.B) (Database, int64) {
 	return database, monitors[0].ID
 }
 
-func BenchmarkSaveCheck(b *testing.B) {
-	ctx := context.Background()
+// BenchmarkSaveChecks reports the cost per stored row, so batch sizes compare directly.
+// Batch size 1 is the old one-write-per-result behavior.
+func BenchmarkSaveChecks(b *testing.B) {
+	for _, size := range []int{1, 10, 100, 1000} {
+		b.Run("batch="+strconv.Itoa(size), func(b *testing.B) {
+			ctx := context.Background()
 
-	database, id := openBench(b)
-	defer database.Close()
+			database, id := openBench(b)
+			defer database.Close()
 
-	b.ResetTimer()
-
-	b.RunParallel(func(pb *testing.PB) {
-		for pb.Next() {
-			if err := database.SaveCheck(ctx, benchResult(id)); err != nil {
-				b.Error(err)
+			batch := make([]monitor.CheckResult, size)
+			for i := range batch {
+				batch[i] = benchResult(id)
 			}
-		}
-	})
 
-	b.StopTimer()
+			b.ReportAllocs()
+			b.ResetTimer()
 
-	stats := database.db.Stats()
-	b.Logf(
-		"writes/sec=%.0f wait_count=%d wait_duration=%s open=%d in_use=%d idle=%d",
-		float64(b.N)/b.Elapsed().Seconds(),
-		stats.WaitCount,
-		stats.WaitDuration,
-		stats.OpenConnections,
-		stats.InUse,
-		stats.Idle,
-	)
-}
-
-func BenchmarkSaveCheckSequential(b *testing.B) {
-	ctx := context.Background()
-
-	database, id := openBench(b)
-	defer database.Close()
-
-	b.ResetTimer()
-
-	for b.Loop() {
-		if err := database.SaveCheck(ctx, benchResult(id)); err != nil {
-			b.Fatal(err)
-		}
+			for range b.N / size {
+				if err := database.SaveChecks(ctx, batch); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
@@ -153,7 +136,7 @@ type storedCheck struct {
 	CheckedAt     int64
 }
 
-func TestSaveCheck(t *testing.T) {
+func TestSaveChecks(t *testing.T) {
 	t.Parallel()
 
 	checkedAt := time.UnixMilli(1_700_000_000_123)
@@ -225,9 +208,9 @@ func TestSaveCheck(t *testing.T) {
 				tt.result.MonitorID = monitors[0].ID
 			}
 
-			err = db.SaveCheck(t.Context(), tt.result)
+			err = db.SaveChecks(t.Context(), []monitor.CheckResult{tt.result})
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("SaveCheck() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("SaveChecks() error = %v, wantErr %v", err, tt.wantErr)
 			}
 
 			var got storedCheck

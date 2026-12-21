@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,27 +16,24 @@ import (
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
-type fakeSaver struct {
-	mu    sync.Mutex
-	saved []monitor.CheckResult
+// resultsBuffer holds every result a test pool can produce without a reader.
+const resultsBuffer = 64
+
+func newTestPool(client *http.Client, in <-chan monitor.Monitor, workers int) (Pool, chan monitor.CheckResult) {
+	out := make(chan monitor.CheckResult, resultsBuffer)
+
+	return Pool{workers: workers, in: in, out: out, client: client, log: slog.New(slog.DiscardHandler)}, out
 }
 
-func newTestPool(client *http.Client, in <-chan monitor.Monitor, db checkSaver, workers int) Pool {
-	return Pool{workers: workers, in: in, db: db, client: client, log: slog.New(slog.DiscardHandler)}
-}
+// drain returns the buffered results without closing the channel.
+func drain(out chan monitor.CheckResult) []monitor.CheckResult {
+	var got []monitor.CheckResult
 
-// SaveCheck fails on a cancelled context, like the real database does.
-func (f *fakeSaver) SaveCheck(ctx context.Context, r monitor.CheckResult) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	for len(out) > 0 {
+		got = append(got, <-out)
 	}
 
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.saved = append(f.saved, r)
-
-	return nil
+	return got
 }
 
 func TestWorkerStoresChecks(t *testing.T) {
@@ -48,7 +44,6 @@ func TestWorkerStoresChecks(t *testing.T) {
 		status    int
 		url       string
 		cancelled bool
-		saveOnly  bool
 		want      []monitor.CheckResult
 		wantErr   bool
 	}{
@@ -74,13 +69,6 @@ func TestWorkerStoresChecks(t *testing.T) {
 			status:    http.StatusOK,
 			cancelled: true,
 		},
-		{
-			name:      "finished check stored after shutdown",
-			status:    http.StatusOK,
-			cancelled: true,
-			saveOnly:  true,
-			want:      []monitor.CheckResult{{MonitorID: 7, Success: true, StatusCode: http.StatusOK}},
-		},
 	}
 
 	for _, tt := range tests {
@@ -98,35 +86,32 @@ func TestWorkerStoresChecks(t *testing.T) {
 			}
 			defer cancel()
 
-			saver := &fakeSaver{}
-			p := newTestPool(srv.Client(), nil, saver, 1)
+			p, out := newTestPool(srv.Client(), nil, 1)
 			job := monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL}
 			if tt.url != "" {
 				job.URL = tt.url
 			}
 
-			if tt.saveOnly {
-				p.save(ctx, job.Name, monitor.CheckResult{MonitorID: job.ID, Success: true, StatusCode: tt.status})
-			} else {
-				p.check(ctx, job)
-			}
+			p.check(ctx, job)
+
+			saved := drain(out)
 
 			// timing fields are not deterministic and error text is not under test
 			var gotErr bool
 
-			for i := range saver.saved {
-				saver.saved[i].CheckedAt = time.Time{}
-				saver.saved[i].LatencyMs = 0
-				gotErr = gotErr || saver.saved[i].Err != nil
-				saver.saved[i].Err = nil
+			for i := range saved {
+				saved[i].CheckedAt = time.Time{}
+				saved[i].LatencyMs = 0
+				gotErr = gotErr || saved[i].Err != nil
+				saved[i].Err = nil
 			}
 
 			if gotErr != tt.wantErr {
 				t.Errorf("stored error = %v, want %v", gotErr, tt.wantErr)
 			}
 
-			if !reflect.DeepEqual(saver.saved, tt.want) {
-				t.Errorf("saved = %+v, want %+v", saver.saved, tt.want)
+			if !reflect.DeepEqual(saved, tt.want) {
+				t.Errorf("saved = %+v, want %+v", saved, tt.want)
 			}
 		})
 	}
@@ -160,7 +145,7 @@ func TestRunReturns(t *testing.T) {
 				cancel()
 			}
 
-			p := newTestPool(&http.Client{}, ch, &fakeSaver{}, 2)
+			p, _ := newTestPool(&http.Client{}, ch, 2)
 			done := make(chan struct{})
 
 			go func() {
@@ -248,7 +233,7 @@ func TestCheckBoundsBodyDrain(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 			})}
 
-			p := newTestPool(client, nil, &fakeSaver{}, 1)
+			p, _ := newTestPool(client, nil, 1)
 			p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: "http://example.invalid"})
 
 			got := drained{Read: body.read, Closed: body.closed}
@@ -291,7 +276,7 @@ func TestCheckOpensNewConnection(t *testing.T) {
 			srv.Start()
 			defer srv.Close()
 
-			p := newTestPool(newClient(clientTimeout), nil, &fakeSaver{}, 1)
+			p, _ := newTestPool(newClient(clientTimeout), nil, 1)
 			for range tt.checks {
 				p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL})
 			}
@@ -335,11 +320,11 @@ func TestRunProcessesJobs(t *testing.T) {
 
 			close(in)
 
-			saver := &fakeSaver{}
-			newTestPool(srv.Client(), in, saver, tt.workers).Run(t.Context())
+			p, out := newTestPool(srv.Client(), in, tt.workers)
+			p.Run(t.Context())
 
 			var got []int64
-			for _, r := range saver.saved {
+			for r := range out {
 				got = append(got, r.MonitorID)
 			}
 
@@ -415,7 +400,8 @@ func TestRunWorkersConcurrent(t *testing.T) {
 
 			close(in)
 
-			newTestPool(srv.Client(), in, &fakeSaver{}, tt.workers).Run(t.Context())
+			p, _ := newTestPool(srv.Client(), in, tt.workers)
+			p.Run(t.Context())
 
 			if got := peak.Load(); got != tt.want {
 				t.Errorf("peak concurrent checks = %d, want %d", got, tt.want)
@@ -446,7 +432,7 @@ func TestCheckSendsUserAgent(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			p := newTestPool(srv.Client(), nil, &fakeSaver{}, 1)
+			p, _ := newTestPool(srv.Client(), nil, 1)
 			p.check(t.Context(), monitor.Monitor{ID: 7, Name: "Test", URL: srv.URL})
 
 			if !reflect.DeepEqual(got.Load(), tt.want) {

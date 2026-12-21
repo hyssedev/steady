@@ -70,7 +70,35 @@ func (d Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) 
 	return synced, nil
 }
 
-func (d Database) SaveCheck(ctx context.Context, r monitor.CheckResult) error {
+// SaveChecks stores all results in one transaction, so either every result is saved or none.
+func (d Database) SaveChecks(ctx context.Context, results []monitor.CheckResult) error {
+	if len(results) == 0 {
+		return nil
+	}
+
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save checks: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	insert := tx.StmtContext(ctx, d.insertCheck)
+	defer insert.Close()
+
+	for i := range results {
+		if err := insertResult(ctx, insert, &results[i]); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save checks: %w", err)
+	}
+
+	return nil
+}
+
+func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) error {
 	var status, errText any
 
 	if r.StatusCode != 0 {
@@ -81,7 +109,7 @@ func (d Database) SaveCheck(ctx context.Context, r monitor.CheckResult) error {
 		errText = r.Err.Error()
 	}
 
-	if _, err := d.insertCheck.ExecContext(
+	if _, err := stmt.ExecContext(
 		ctx,
 		r.MonitorID,
 		r.Success,

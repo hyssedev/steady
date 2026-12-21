@@ -84,7 +84,13 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	sched := scheduler.New(cfg.Interval, monitors, workerChan)
 	wg.Go(func() { sched.Run(ctx) })
 
-	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, db, logger)
+	// bounded so a slow disk applies backpressure to the workers instead of growing memory
+	resultChan := make(chan monitor.CheckResult, cfg.Workers*worker.DefaultBatchSize)
+
+	writer := worker.NewWriter(worker.DefaultBatchSize, worker.DefaultFlushInterval, resultChan, db, logger)
+	wg.Go(writer.Run)
+
+	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, resultChan, logger)
 	wg.Go(func() { workerPool.Run(workerCtx) })
 
 	srv := NewServer(api.NewHandler(logger))

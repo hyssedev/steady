@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	saveTimeout = 5 * time.Second
-
 	// lets operators recognize and allowlist the checker
 	userAgent = "Steady/1.0"
 
@@ -24,14 +22,10 @@ const (
 	maxBodyDrain = 64 << 10
 )
 
-type checkSaver interface {
-	SaveCheck(ctx context.Context, r monitor.CheckResult) error
-}
-
 type Pool struct {
 	workers int
 	in      <-chan monitor.Monitor
-	db      checkSaver
+	out     chan<- monitor.CheckResult
 	client  *http.Client
 	log     *slog.Logger
 }
@@ -40,20 +34,23 @@ func New(
 	workers int,
 	timeout time.Duration,
 	in <-chan monitor.Monitor,
-	db checkSaver,
+	out chan<- monitor.CheckResult,
 	log *slog.Logger,
 ) Pool {
 	return Pool{
 		workers: workers,
 		in:      in,
-		db:      db,
+		out:     out,
 		client:  newClient(timeout),
 		log:     log,
 	}
 }
 
-// Run blocks until ctx is cancelled or the input channel is closed and every worker has returned
+// Run blocks until ctx is cancelled or the input channel is closed and every worker has returned,
+// then closes the results channel so the writer can drain and stop
 func (p Pool) Run(ctx context.Context) {
+	defer close(p.out)
+
 	var wg sync.WaitGroup
 
 	for range p.workers {
@@ -87,7 +84,7 @@ func (p Pool) check(ctx context.Context, job monitor.Monitor) {
 		p.log.WarnContext(ctx, "creating request failed", "monitor", job.Name, "err", withoutURL(err))
 
 		result.Err = fmt.Errorf("creating request: %w", err)
-		p.save(ctx, job.Name, result)
+		p.out <- result
 
 		return
 	}
@@ -108,7 +105,7 @@ func (p Pool) check(ctx context.Context, job monitor.Monitor) {
 		p.log.WarnContext(ctx, "check failed", "monitor", job.Name, "err", withoutURL(err))
 
 		result.Err = err
-		p.save(ctx, job.Name, result)
+		p.out <- result
 
 		return
 	}
@@ -121,17 +118,7 @@ func (p Pool) check(ctx context.Context, job monitor.Monitor) {
 	result.StatusCode = resp.StatusCode
 	result.Success = resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusBadRequest
 
-	p.save(ctx, job.Name, result)
-}
-
-// save ignores cancellation so a finished check is still stored on shutdown
-func (p Pool) save(ctx context.Context, name string, result monitor.CheckResult) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-	defer cancel()
-
-	if err := p.db.SaveCheck(ctx, result); err != nil {
-		p.log.ErrorContext(ctx, "saving check failed", "monitor", name, "err", err)
-	}
+	p.out <- result
 }
 
 // withoutURL drops the url from request errors
