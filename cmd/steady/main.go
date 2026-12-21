@@ -93,7 +93,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, resultChan, logger)
 	wg.Go(func() { workerPool.Run(workerCtx) })
 
-	srv := NewServer(api.NewHandler(logger))
+	srv := NewServer(api.NewHandler(logger, db))
 	serverErr := make(chan error, 1)
 
 	go func() {

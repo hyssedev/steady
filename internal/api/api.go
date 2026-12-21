@@ -7,19 +7,11 @@ import (
 	"github.com/hyssedev/steady/internal/api/middleware"
 )
 
-func NewHandler(logger *slog.Logger) http.Handler {
+func NewHandler(logger *slog.Logger, store monitorLister) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /test", mockHandler())
-	mux.Handle("GET /test2", mockHandler())
+	h := handlers{log: logger, store: store}
+	mux.HandleFunc("GET /api/monitors", h.listMonitors)
 
 	return middleware.PanicRecover(logger, mux)
-}
-
-func mockHandler() http.Handler {
-	fn := func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}
-
-	return http.HandlerFunc(fn)
 }
