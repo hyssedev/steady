@@ -37,3 +37,12 @@ const insertCheckQuery = `
 			checked_at
 		)
 		VALUES (?, ?, ?, ?, ?, ?);`
+
+// the subquery picks each monitor's newest check through the (monitor_id, checked_at) index
+const listStatusesQuery = `
+		SELECT m.id, m.name, m.url, c.success, c.status_code, c.latency_ms, c.error, c.checked_at
+		FROM monitors m
+		LEFT JOIN checks c ON c.id = (
+			SELECT id FROM checks WHERE monitor_id = m.id ORDER BY checked_at DESC LIMIT 1
+		)
+		ORDER BY m.id;`

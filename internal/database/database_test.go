@@ -286,3 +286,114 @@ func TestSyncMonitors(t *testing.T) {
 		})
 	}
 }
+
+func TestListStatuses(t *testing.T) {
+	t.Parallel()
+
+	older := time.UnixMilli(1_700_000_000_000)
+	newer := time.UnixMilli(1_700_000_030_000)
+
+	tests := []struct {
+		name    string
+		sync    []monitor.Monitor
+		checks  []monitor.CheckResult
+		closeDB bool
+		want    []monitor.Status
+		wantErr bool
+	}{
+		{
+			name: "no monitors",
+			want: []monitor.Status{},
+		},
+		{
+			name: "never checked",
+			sync: []monitor.Monitor{{Name: "A", URL: "https://a.example.com"}},
+			want: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"}}},
+		},
+		{
+			name: "latest check wins whatever the insert order",
+			sync: []monitor.Monitor{{Name: "A", URL: "https://a.example.com"}},
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: newer, Success: true, StatusCode: http.StatusOK, LatencyMs: 20},
+				{MonitorID: 1, CheckedAt: older, StatusCode: http.StatusInternalServerError, LatencyMs: 90},
+			},
+			want: []monitor.Status{{
+				Monitor:        monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"},
+				LastCheckedAt:  newer,
+				LastSuccess:    true,
+				LastStatusCode: http.StatusOK,
+				LastLatencyMs:  20,
+			}},
+		},
+		{
+			name: "failure without response keeps the error",
+			sync: []monitor.Monitor{{Name: "A", URL: "https://a.example.com"}},
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: older, LatencyMs: 5, Err: errors.New("boom")},
+			},
+			want: []monitor.Status{{
+				Monitor:       monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"},
+				LastCheckedAt: older,
+				LastLatencyMs: 5,
+				LastError:     "boom",
+			}},
+		},
+		{
+			name: "checks are not mixed between monitors, ordered by id",
+			sync: []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			},
+			checks: []monitor.CheckResult{
+				{MonitorID: 2, CheckedAt: newer, Success: true, StatusCode: http.StatusOK},
+			},
+			want: []monitor.Status{
+				{Monitor: monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"}},
+				{
+					Monitor:        monitor.Monitor{ID: 2, Name: "B", URL: "https://b.example.com"},
+					LastCheckedAt:  newer,
+					LastSuccess:    true,
+					LastStatusCode: http.StatusOK,
+				},
+			},
+		},
+		{
+			name:    "closed database",
+			closeDB: true,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "status.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			if _, err := db.SyncMonitors(t.Context(), tt.sync); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), tt.checks); err != nil {
+				t.Fatal(err)
+			}
+
+			if tt.closeDB {
+				db.db.Close()
+			}
+
+			got, err := db.ListStatuses(t.Context())
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ListStatuses() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ListStatuses() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

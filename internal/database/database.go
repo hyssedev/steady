@@ -124,6 +124,48 @@ func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) e
 	return nil
 }
 
+func (d Database) ListStatuses(ctx context.Context) ([]monitor.Status, error) {
+	rows, err := d.db.QueryContext(ctx, listStatusesQuery)
+	if err != nil {
+		return nil, fmt.Errorf("list statuses: %w", err)
+	}
+	defer rows.Close()
+
+	statuses := []monitor.Status{}
+
+	for rows.Next() {
+		var (
+			s         monitor.Status
+			success   sql.NullBool
+			code      sql.NullInt64
+			latency   sql.NullInt64
+			errText   sql.NullString
+			checkedAt sql.NullInt64
+		)
+
+		err = rows.Scan(&s.ID, &s.Name, &s.URL, &success, &code, &latency, &errText, &checkedAt)
+		if err != nil {
+			return nil, fmt.Errorf("scan status: %w", err)
+		}
+
+		if checkedAt.Valid {
+			s.LastCheckedAt = time.UnixMilli(checkedAt.Int64)
+			s.LastSuccess = success.Bool
+			s.LastStatusCode = int(code.Int64)
+			s.LastLatencyMs = latency.Int64
+			s.LastError = errText.String
+		}
+
+		statuses = append(statuses, s)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list statuses: %w", err)
+	}
+
+	return statuses, nil
+}
+
 func connect(ctx context.Context, path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?"+pragmas)
 	if err != nil {

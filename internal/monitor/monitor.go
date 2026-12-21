@@ -16,3 +16,14 @@ type CheckResult struct {
 	LatencyMs  int64
 	Err        error
 }
+
+// Status is a monitor with its most recent check, the zero LastCheckedAt means it was never checked.
+type Status struct {
+	Monitor
+
+	LastCheckedAt  time.Time
+	LastSuccess    bool
+	LastStatusCode int // 0 when there was no response
+	LastLatencyMs  int64
+	LastError      string
+}
