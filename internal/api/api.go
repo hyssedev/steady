@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/hyssedev/steady/internal/api/middleware"
 	"github.com/hyssedev/steady/internal/api/web"
@@ -26,8 +27,20 @@ func NewHandler(logger *slog.Logger, store monitorLister) (http.Handler, error) 
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", noDirListing(http.FileServerFS(static))))
 	mux.HandleFunc("GET /api/monitors", h.listMonitors)
 
 	return middleware.PanicRecover(logger, mux), nil
+}
+
+func noDirListing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }

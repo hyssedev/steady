@@ -171,6 +171,7 @@ func TestStaticFiles(t *testing.T) {
 			wantType: "text/javascript", wantContains: "setInterval(refresh, refreshMs)",
 		},
 		{name: "missing file", path: "/static/nope.js", wantCode: http.StatusNotFound},
+		{name: "no directory listing", path: "/static/", wantCode: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {
