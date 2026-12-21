@@ -44,9 +44,22 @@
 
     .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px; }
 
-    header { padding: 28px 0 0; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 28px 0 0;
+    }
 
     .brand { font-weight: 600; letter-spacing: -.01em; text-decoration: none; color: inherit; }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+    }
 
     main { padding: 8px 0 48px; }
 
@@ -100,6 +113,15 @@
 
     .meta.down { color: var(--down-text); }
 
+    footer {
+      display: flex;
+      justify-content: flex-end;
+      padding: 20px 0 40px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
     .empty { margin: 32px 0 0; color: var(--muted); }
   </style>
 </head>
@@ -107,12 +129,18 @@
   <div class="wrap">
     <header>
       <a class="brand" href="/">Steady</a>
+      {{if .StatusText}}
+      <span class="status" aria-live="polite">
+        <span class="dot {{.StatusState}}" aria-hidden="true"></span>
+        {{.StatusText}}
+      </span>
+      {{end}}
     </header>
 
     <main>
-      {{if .}}
+      {{if .Services}}
       <ul class="services">
-        {{range .}}
+        {{range .Services}}
         <li class="service">
           <span class="dot {{.State}}" role="img" aria-label="{{.Label}}"></span>
           <span class="name">{{.Name}}</span>
@@ -125,6 +153,10 @@
       <p class="empty">No monitors yet.</p>
       {{end}}
     </main>
+
+    <footer>
+      <span>&copy; {{.Year}} Steady</span>
+    </footer>
   </div>
 </body>
 </html>

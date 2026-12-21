@@ -78,6 +78,12 @@ func toMonitorJSON(s *monitor.Status) monitorJSON {
 	return m
 }
 
+const (
+	stateUp   = "up"
+	stateDown = "down"
+	stateNone = "none"
+)
+
 type serviceView struct {
 	Name  string
 	Host  string
@@ -86,8 +92,44 @@ type serviceView struct {
 	Meta  string
 }
 
+type pageView struct {
+	StatusState string
+	StatusText  string
+	Services    []serviceView
+	Year        int
+}
+
+func toPageView(services []serviceView, year int) pageView {
+	state, text := overallStatus(services)
+
+	return pageView{StatusState: state, StatusText: text, Services: services, Year: year}
+}
+
+func overallStatus(services []serviceView) (string, string) {
+	if len(services) == 0 {
+		return "", ""
+	}
+
+	down := 0
+
+	for i := range services {
+		if services[i].State == stateDown {
+			down++
+		}
+	}
+
+	switch down {
+	case 0:
+		return stateUp, "All systems operational"
+	case 1:
+		return stateDown, "1 service down"
+	default:
+		return stateDown, strconv.Itoa(down) + " services down"
+	}
+}
+
 func toServiceView(s *monitor.Status) serviceView {
-	v := serviceView{Name: s.Name, Host: s.URL, State: "none", Label: "No data yet"}
+	v := serviceView{Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
 
 	if u, err := url.Parse(s.URL); err == nil && u.Host != "" {
 		v.Host = u.Host
@@ -96,11 +138,11 @@ func toServiceView(s *monitor.Status) serviceView {
 	switch {
 	case s.LastCheckedAt.IsZero():
 	case s.LastSuccess:
-		v.State, v.Label, v.Meta = "up", "Operational", strconv.FormatInt(s.LastLatencyMs, 10)+" ms"
+		v.State, v.Label, v.Meta = stateUp, "Operational", strconv.FormatInt(s.LastLatencyMs, 10)+" ms"
 	case s.LastStatusCode != 0:
-		v.State, v.Label, v.Meta = "down", "Down", "HTTP "+strconv.Itoa(s.LastStatusCode)
+		v.State, v.Label, v.Meta = stateDown, "Down", "HTTP "+strconv.Itoa(s.LastStatusCode)
 	default:
-		v.State, v.Label, v.Meta = "down", "Down", "Unreachable"
+		v.State, v.Label, v.Meta = stateDown, "Down", "Unreachable"
 	}
 
 	return v
@@ -123,7 +165,7 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
 
-	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", services); err != nil {
+	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, time.Now().Year())); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
 

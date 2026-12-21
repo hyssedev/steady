@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,45 @@ func TestIndexPage(t *testing.T) {
 			}}},
 			wantCode:     http.StatusOK,
 			wantContains: "No data yet",
+		},
+		{
+			name:   "all up",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{{
+				Monitor:       monitor.Monitor{ID: 1, Name: "Main site", URL: "https://example.com"},
+				LastCheckedAt: time.UnixMilli(1), LastSuccess: true,
+			}}},
+			wantCode:     http.StatusOK,
+			wantContains: "All systems operational",
+		},
+		{
+			name:   "one down",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}, LastCheckedAt: time.UnixMilli(1)},
+			}},
+			wantCode:     http.StatusOK,
+			wantContains: "1 service down",
+		},
+		{
+			name:   "several down",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}, LastCheckedAt: time.UnixMilli(1)},
+				{Monitor: monitor.Monitor{ID: 2, Name: "b", URL: "https://b.com"}, LastCheckedAt: time.UnixMilli(1)},
+			}},
+			wantCode:     http.StatusOK,
+			wantContains: "2 services down",
+		},
+		{
+			name:         "footer",
+			method:       http.MethodGet,
+			path:         "/",
+			wantCode:     http.StatusOK,
+			wantContains: "&copy; " + strconv.Itoa(time.Now().Year()) + " Steady",
 		},
 		{
 			name:     "store failure",
