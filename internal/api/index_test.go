@@ -111,6 +111,13 @@ func TestIndexPage(t *testing.T) {
 			wantContains: "&copy; " + strconv.Itoa(time.Now().Year()) + " Steady",
 		},
 		{
+			name:         "refreshes itself",
+			method:       http.MethodGet,
+			path:         "/",
+			wantCode:     http.StatusOK,
+			wantContains: "setInterval(refresh, refreshMs)",
+		},
+		{
 			name:     "store failure",
 			method:   http.MethodGet,
 			path:     "/",
