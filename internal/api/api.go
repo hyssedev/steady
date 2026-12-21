@@ -7,27 +7,13 @@ import (
 	"github.com/hyssedev/steady/internal/api/middleware"
 )
 
-var routes = map[string]http.Handler{
-	"/test":  mockHandler(),
-	"/test2": mockHandler(),
-}
-
 func NewHandler(logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 
-	addRoutes(mux)
+	mux.Handle("GET /test", mockHandler())
+	mux.Handle("GET /test2", mockHandler())
 
-	var handler http.Handler = mux
-
-	handler = middleware.PanicRecover(logger, handler)
-
-	return handler
-}
-
-func addRoutes(mux *http.ServeMux) {
-	for k, v := range routes {
-		mux.Handle(k, v)
-	}
+	return middleware.PanicRecover(logger, mux)
 }
 
 func mockHandler() http.Handler {
