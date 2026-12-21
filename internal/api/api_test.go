@@ -13,6 +13,8 @@ import (
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
+const testInterval = 30 * time.Second
+
 type fakeStore struct {
 	statuses []monitor.Status
 	stats    []monitor.DayStats
@@ -31,7 +33,7 @@ func (f fakeStore) DailyStats(context.Context, time.Time) ([]monitor.DayStats, e
 func newTestHandler(t *testing.T, store monitorStore) http.Handler {
 	t.Helper()
 
-	handler, err := NewHandler(slog.New(slog.DiscardHandler), store)
+	handler, err := NewHandler(slog.New(slog.DiscardHandler), store, testInterval)
 	if err != nil {
 		t.Fatal(err)
 	}

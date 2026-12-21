@@ -33,6 +33,8 @@ type handlers struct {
 	log   *slog.Logger
 	store monitorStore
 	tmpl  *template.Template
+
+	interval time.Duration
 }
 
 type monitorJSON struct {
@@ -116,12 +118,32 @@ type pageView struct {
 	StatusText  string
 	Services    []serviceView
 	Year        int
+	Interval    string
 }
 
-func toPageView(services []serviceView, year int) pageView {
+func toPageView(services []serviceView, year int, interval time.Duration) pageView {
 	state, text := overallStatus(services)
 
-	return pageView{StatusState: state, StatusText: text, Services: services, Year: year}
+	return pageView{
+		StatusState: state,
+		StatusText:  text,
+		Services:    services,
+		Year:        year,
+		Interval:    formatInterval(interval),
+	}
+}
+
+func formatInterval(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0:
+		return strconv.FormatInt(int64(d/time.Hour), 10) + " h"
+	case d%time.Minute == 0:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + " min"
+	case d%time.Second == 0:
+		return strconv.FormatInt(int64(d/time.Second), 10) + " s"
+	default:
+		return d.String()
+	}
 }
 
 func overallStatus(services []serviceView) (string, string) {
@@ -283,7 +305,7 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
 
-	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, now.Year())); err != nil {
+	if err = h.tmpl.ExecuteTemplate(&buf, "index.html", toPageView(services, now.Year(), h.interval)); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)
 

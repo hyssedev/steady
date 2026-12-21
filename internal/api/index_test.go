@@ -104,6 +104,13 @@ func TestIndexPage(t *testing.T) {
 			wantContains: "2 services down",
 		},
 		{
+			name:         "footer shows the check interval",
+			method:       http.MethodGet,
+			path:         "/",
+			wantCode:     http.StatusOK,
+			wantContains: "Checks run every 30 s",
+		},
+		{
 			name:         "footer",
 			method:       http.MethodGet,
 			path:         "/",
@@ -363,6 +370,33 @@ func TestBuildBars(t *testing.T) {
 				if got[i] != want {
 					t.Errorf("bar %d = %+v, want %+v", i, got[i], want)
 				}
+			}
+		})
+	}
+}
+
+func TestFormatInterval(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input time.Duration
+		want  string
+	}{
+		{name: "seconds", input: 30 * time.Second, want: "30 s"},
+		{name: "whole minutes", input: time.Minute, want: "1 min"},
+		{name: "minutes that are not an hour", input: 90 * time.Minute, want: "90 min"},
+		{name: "whole hours", input: 2 * time.Hour, want: "2 h"},
+		{name: "not a whole minute stays in seconds", input: 90 * time.Second, want: "90 s"},
+		{name: "sub second", input: 1500 * time.Millisecond, want: "1.5s"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := formatInterval(tt.input); got != tt.want {
+				t.Errorf("formatInterval(%v) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

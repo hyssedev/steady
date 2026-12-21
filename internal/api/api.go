@@ -7,12 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hyssedev/steady/internal/api/middleware"
 	"github.com/hyssedev/steady/internal/api/web"
 )
 
-func NewHandler(logger *slog.Logger, store monitorStore) (http.Handler, error) {
+func NewHandler(logger *slog.Logger, store monitorStore, interval time.Duration) (http.Handler, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
@@ -23,7 +24,7 @@ func NewHandler(logger *slog.Logger, store monitorStore) (http.Handler, error) {
 		return nil, fmt.Errorf("static files: %w", err)
 	}
 
-	h := handlers{log: logger, store: store, tmpl: tmpl}
+	h := handlers{log: logger, store: store, tmpl: tmpl, interval: interval}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)

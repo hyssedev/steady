@@ -64,7 +64,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		return errors.Join(err, db.Close())
 	}
 
-	handler, err := api.NewHandler(logger, db)
+	handler, err := api.NewHandler(logger, db, cfg.Interval)
 	if err != nil {
 		return errors.Join(err, db.Close())
 	}
