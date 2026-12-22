@@ -175,6 +175,16 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `aria-label="Daily availability over the last 90 days">`,
 		},
 		{
+			name:   "only today's bar is in the tab order",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{ID: 1, Name: "a", URL: "https://a.com"},
+			}},
+			wantCode:     http.StatusOK,
+			wantContains: `data-tip="Dec 20 · No data" tabindex="-1"></i><i class="none" role="img" aria-label="Dec 21 · No data" data-tip="Dec 21 · No data" tabindex="0"></i>`,
+		},
+		{
 			name:     "stats failure",
 			method:   http.MethodGet,
 			path:     "/",
@@ -336,7 +346,7 @@ func TestBuildBars(t *testing.T) {
 			name: "no data at all",
 			want: map[int]barView{
 				0:  {Class: "none", Label: "Sep 23 · No data"},
-				89: {Class: "none", Label: "Dec 21 · No data"},
+				89: {Class: "none", Label: "Dec 21 · No data", Tabbable: true},
 			},
 		},
 		{
@@ -379,7 +389,7 @@ func TestBuildBars(t *testing.T) {
 		{
 			name:  "today is the last bar",
 			input: []monitor.DayStats{day(89, 10, 0)},
-			want:  map[int]barView{89: {Class: "ok", Label: "Dec 21 · 100%"}},
+			want:  map[int]barView{89: {Class: "ok", Label: "Dec 21 · 100%", Tabbable: true}},
 		},
 	}
 
