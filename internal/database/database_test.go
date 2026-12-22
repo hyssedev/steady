@@ -152,6 +152,7 @@ type storedCheck struct {
 	Error         sql.NullString
 	CheckedAtType string
 	CheckedAt     int64
+	Rows          int64
 }
 
 func TestSaveChecks(t *testing.T) {
@@ -160,11 +161,12 @@ func TestSaveChecks(t *testing.T) {
 	checkedAt := time.UnixMilli(1_700_000_000_123)
 
 	tests := []struct {
-		name     string
-		result   monitor.CheckResult
-		useMonID bool
-		want     storedCheck
-		wantErr  bool
+		name      string
+		result    monitor.CheckResult
+		useMonID  bool
+		duplicate bool
+		want      storedCheck
+		wantErr   bool
 	}{
 		{
 			name:     "success",
@@ -182,6 +184,7 @@ func TestSaveChecks(t *testing.T) {
 				LatencyMs:     12,
 				CheckedAtType: "integer",
 				CheckedAt:     1_700_000_000_123,
+				Rows:          1,
 			},
 		},
 		{
@@ -198,6 +201,27 @@ func TestSaveChecks(t *testing.T) {
 				Error:         sql.NullString{String: "boom", Valid: true},
 				CheckedAtType: "integer",
 				CheckedAt:     1_700_000_000_123,
+				Rows:          1,
+			},
+		},
+		{
+			name:      "same monitor and millisecond twice keeps one row",
+			useMonID:  true,
+			duplicate: true,
+			result: monitor.CheckResult{
+				CheckedAt:  checkedAt,
+				Success:    true,
+				StatusCode: http.StatusOK,
+				LatencyMs:  12,
+			},
+			want: storedCheck{
+				SuccessType:   "integer",
+				Success:       1,
+				StatusCode:    sql.NullInt64{Int64: http.StatusOK, Valid: true},
+				LatencyMs:     12,
+				CheckedAtType: "integer",
+				CheckedAt:     1_700_000_000_123,
+				Rows:          1,
 			},
 		},
 		{
@@ -222,7 +246,12 @@ func TestSaveChecks(t *testing.T) {
 				tt.result.MonitorID = monitors[0].ID
 			}
 
-			err = db.SaveChecks(t.Context(), []monitor.CheckResult{tt.result})
+			batch := []monitor.CheckResult{tt.result}
+			if tt.duplicate {
+				batch = append(batch, tt.result)
+			}
+
+			err = db.SaveChecks(t.Context(), batch)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("SaveChecks() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -231,10 +260,11 @@ func TestSaveChecks(t *testing.T) {
 
 			if !tt.wantErr {
 				if err := db.db.QueryRowContext(t.Context(), `
-					SELECT typeof(success), success, status_code, latency_ms, error, typeof(checked_at), checked_at
+					SELECT typeof(success), success, status_code, latency_ms, error, typeof(checked_at), checked_at,
+						(SELECT COUNT(*) FROM checks)
 					FROM checks`).Scan(
 					&got.SuccessType, &got.Success, &got.StatusCode, &got.LatencyMs,
-					&got.Error, &got.CheckedAtType, &got.CheckedAt,
+					&got.Error, &got.CheckedAtType, &got.CheckedAt, &got.Rows,
 				); err != nil {
 					t.Fatal(err)
 				}

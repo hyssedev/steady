@@ -6,20 +6,18 @@ const createTablesQuery = `
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
 			created_at INTEGER NOT NULL
-		);
+		) STRICT;
 
+		-- clustered on (monitor_id, checked_at): rows are stored once, in the order every query reads them
 		CREATE TABLE IF NOT EXISTS checks (
-			id          INTEGER PRIMARY KEY,
 			monitor_id  INTEGER NOT NULL REFERENCES monitors(id),
+			checked_at  INTEGER NOT NULL,
 			success     INTEGER NOT NULL,
 			status_code INTEGER,
 			latency_ms  INTEGER NOT NULL,
 			error       TEXT,
-			checked_at  INTEGER NOT NULL
-		);
-
-		CREATE INDEX IF NOT EXISTS checks_monitor_checked_at
-		ON checks (monitor_id, checked_at);`
+			PRIMARY KEY (monitor_id, checked_at)
+		) STRICT, WITHOUT ROWID;`
 
 const syncMonitorQuery = `
 		INSERT INTO monitors (name, url, created_at)
@@ -36,21 +34,22 @@ const insertCheckQuery = `
 			error,
 			checked_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?);`
+		VALUES (?, ?, ?, ?, ?, ?)
+		-- a clock stepping back can repeat a timestamp; drop that check instead of failing the batch
+		ON CONFLICT DO NOTHING;`
 
-// the subquery picks each monitor's newest check through the (monitor_id, checked_at) index
 const listStatusesQuery = `
 		SELECT m.id, m.name, m.url, c.success, c.status_code, c.latency_ms, c.error, c.checked_at
 		FROM monitors m
-		LEFT JOIN checks c ON c.id = (
-			SELECT id FROM checks WHERE monitor_id = m.id ORDER BY checked_at DESC LIMIT 1
+		LEFT JOIN checks c ON c.monitor_id = m.id AND c.checked_at = (
+			SELECT MAX(checked_at) FROM checks WHERE monitor_id = m.id
 		)
 		ORDER BY m.id;`
 
-// the cross join makes each monitor an index seek on (monitor_id, checked_at); a plain checked_at filter scans the table
+// the cross join makes each monitor a seek on the (monitor_id, checked_at) key; a plain checked_at filter scans the table
 const deleteOldChecksQuery = `
-		DELETE FROM checks WHERE id IN (
-			SELECT c.id
+		DELETE FROM checks WHERE (monitor_id, checked_at) IN (
+			SELECT c.monitor_id, c.checked_at
 			FROM monitors m CROSS JOIN checks c ON c.monitor_id = m.id AND c.checked_at < ?
 			LIMIT ?
 		);`
