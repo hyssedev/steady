@@ -169,6 +169,34 @@ func (d Database) ListStatuses(ctx context.Context) ([]monitor.Status, error) {
 	return statuses, nil
 }
 
+// deleting in batches keeps each write short, so check writes are not blocked behind a large cleanup
+const deleteBatchSize = 5000
+
+func (d Database) DeleteChecksBefore(ctx context.Context, before time.Time) (int64, error) {
+	return d.deleteChecksBefore(ctx, before, deleteBatchSize)
+}
+
+func (d Database) deleteChecksBefore(ctx context.Context, before time.Time, batchSize int64) (int64, error) {
+	var total int64
+
+	for {
+		res, err := d.db.ExecContext(ctx, deleteOldChecksQuery, before.UnixMilli(), batchSize)
+		if err != nil {
+			return total, fmt.Errorf("delete old checks: %w", err)
+		}
+
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, fmt.Errorf("delete old checks: %w", err)
+		}
+
+		total += n
+		if n < batchSize {
+			return total, nil
+		}
+	}
+}
+
 func (d Database) DailyStats(ctx context.Context, since time.Time) ([]monitor.DayStats, error) {
 	rows, err := d.db.QueryContext(ctx, dailyStatsQuery, dayMs, since.UnixMilli())
 	if err != nil {

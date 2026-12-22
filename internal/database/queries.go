@@ -47,6 +47,14 @@ const listStatusesQuery = `
 		)
 		ORDER BY m.id;`
 
+// the cross join makes each monitor an index seek on (monitor_id, checked_at); a plain checked_at filter scans the table
+const deleteOldChecksQuery = `
+		DELETE FROM checks WHERE id IN (
+			SELECT c.id
+			FROM monitors m CROSS JOIN checks c ON c.monitor_id = m.id AND c.checked_at < ?
+			LIMIT ?
+		);`
+
 // day buckets are integer divisions of the millisecond timestamp, so they are UTC days
 const dailyStatsQuery = `
 		SELECT monitor_id, checked_at / ? AS day, COUNT(*), COUNT(*) - SUM(success)

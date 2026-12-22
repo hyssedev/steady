@@ -521,3 +521,141 @@ func TestDailyStats(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteChecksBefore(t *testing.T) {
+	t.Parallel()
+
+	cutoff := time.UnixMilli(1_700_000_000_000)
+	twoMonitors := []monitor.Monitor{
+		{Name: "A", URL: "https://a.example.com"},
+		{Name: "B", URL: "https://b.example.com"},
+	}
+	checksAt := func(monitorID int64, offsets ...time.Duration) []monitor.CheckResult {
+		checks := make([]monitor.CheckResult, 0, len(offsets))
+		for _, offset := range offsets {
+			checks = append(checks, monitor.CheckResult{MonitorID: monitorID, CheckedAt: cutoff.Add(offset)})
+		}
+
+		return checks
+	}
+
+	type result struct {
+		deleted   int64
+		remaining []int64
+	}
+
+	tests := []struct {
+		name      string
+		checks    []monitor.CheckResult
+		batchSize int64
+		closeDB   bool
+		want      result
+		wantErr   bool
+	}{
+		{
+			name:      "no checks",
+			batchSize: deleteBatchSize,
+			want:      result{remaining: []int64{}},
+		},
+		{
+			name:      "nothing old enough",
+			checks:    checksAt(1, 0, time.Hour),
+			batchSize: deleteBatchSize,
+			want:      result{remaining: []int64{cutoff.UnixMilli(), cutoff.Add(time.Hour).UnixMilli()}},
+		},
+		{
+			name: "old checks of every monitor are deleted, the cutoff itself is kept",
+			checks: append(
+				checksAt(1, -2*time.Hour, -time.Millisecond, 0),
+				checksAt(2, -time.Hour, time.Hour)...,
+			),
+			batchSize: deleteBatchSize,
+			want: result{
+				deleted:   3,
+				remaining: []int64{cutoff.UnixMilli(), cutoff.Add(time.Hour).UnixMilli()},
+			},
+		},
+		{
+			name:      "more than one batch",
+			checks:    checksAt(1, -5*time.Hour, -4*time.Hour, -3*time.Hour, -2*time.Hour, -time.Hour),
+			batchSize: 2,
+			want:      result{deleted: 5, remaining: []int64{}},
+		},
+		{
+			name:      "exact multiple of the batch size",
+			checks:    checksAt(1, -4*time.Hour, -3*time.Hour, -2*time.Hour, -time.Hour, time.Hour),
+			batchSize: 2,
+			want:      result{deleted: 4, remaining: []int64{cutoff.Add(time.Hour).UnixMilli()}},
+		},
+		{
+			name:      "closed database",
+			batchSize: deleteBatchSize,
+			closeDB:   true,
+			wantErr:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "delete.db")
+
+			if _, err := db.SyncMonitors(t.Context(), twoMonitors); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), tt.checks); err != nil {
+				t.Fatal(err)
+			}
+
+			if tt.closeDB {
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			deleted, err := db.deleteChecksBefore(t.Context(), cutoff, tt.batchSize)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("deleteChecksBefore() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantErr {
+				return
+			}
+
+			got := result{deleted: deleted, remaining: remainingCheckTimes(t, db)}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("deleteChecksBefore() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func remainingCheckTimes(t *testing.T, db Database) []int64 {
+	t.Helper()
+
+	rows, err := db.db.QueryContext(t.Context(), "SELECT checked_at FROM checks ORDER BY checked_at")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	times := []int64{}
+
+	for rows.Next() {
+		var at int64
+		if err := rows.Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+
+		times = append(times, at)
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return times
+}
