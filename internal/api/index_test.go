@@ -151,6 +151,20 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `<script src="/static/app.js" defer>`,
 		},
 		{
+			name:         "loads the theme before the page renders",
+			method:       http.MethodGet,
+			path:         "/",
+			wantCode:     http.StatusOK,
+			wantContains: `<script src="/static/theme.js"></script>`,
+		},
+		{
+			name:         "header has a theme switch",
+			method:       http.MethodGet,
+			path:         "/",
+			wantCode:     http.StatusOK,
+			wantContains: `<button class="theme" type="button" aria-label="Switch theme"`,
+		},
+		{
 			name:   "uptime sums the whole window",
 			method: http.MethodGet,
 			path:   "/",
@@ -243,6 +257,10 @@ func TestStaticFiles(t *testing.T) {
 		{
 			name: "script", path: "/static/app.js", wantCode: http.StatusOK,
 			wantType: "text/javascript", wantContains: "setInterval(refresh, refreshMs)",
+		},
+		{
+			name: "theme script", path: "/static/theme.js", wantCode: http.StatusOK,
+			wantType: "text/javascript", wantContains: `localStorage.setItem("theme", next)`,
 		},
 		{name: "missing file", path: "/static/nope.js", wantCode: http.StatusNotFound},
 		{name: "no directory listing", path: "/static/", wantCode: http.StatusNotFound},
