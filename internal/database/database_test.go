@@ -318,7 +318,7 @@ func TestListStatuses(t *testing.T) {
 		{
 			name: "never checked",
 			sync: []monitor.Monitor{{Name: "A", URL: "https://a.example.com"}},
-			want: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"}}},
+			want: []monitor.Status{{ID: 1, Name: "A", URL: "https://a.example.com"}},
 		},
 		{
 			name: "latest check wins whatever the insert order",
@@ -328,7 +328,7 @@ func TestListStatuses(t *testing.T) {
 				{MonitorID: 1, CheckedAt: older, StatusCode: http.StatusInternalServerError, LatencyMs: 90},
 			},
 			want: []monitor.Status{{
-				Monitor:        monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"},
+				ID: 1, Name: "A", URL: "https://a.example.com",
 				LastCheckedAt:  newer,
 				LastSuccess:    true,
 				LastStatusCode: http.StatusOK,
@@ -342,7 +342,7 @@ func TestListStatuses(t *testing.T) {
 				{MonitorID: 1, CheckedAt: older, LatencyMs: 5, Err: errors.New("boom")},
 			},
 			want: []monitor.Status{{
-				Monitor:       monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"},
+				ID: 1, Name: "A", URL: "https://a.example.com",
 				LastCheckedAt: older,
 				LastLatencyMs: 5,
 				LastError:     "boom",
@@ -358,9 +358,9 @@ func TestListStatuses(t *testing.T) {
 				{MonitorID: 2, CheckedAt: newer, Success: true, StatusCode: http.StatusOK},
 			},
 			want: []monitor.Status{
-				{Monitor: monitor.Monitor{ID: 1, Name: "A", URL: "https://a.example.com"}},
+				{ID: 1, Name: "A", URL: "https://a.example.com"},
 				{
-					Monitor:        monitor.Monitor{ID: 2, Name: "B", URL: "https://b.example.com"},
+					ID: 2, Name: "B", URL: "https://b.example.com",
 					LastCheckedAt:  newer,
 					LastSuccess:    true,
 					LastStatusCode: http.StatusOK,

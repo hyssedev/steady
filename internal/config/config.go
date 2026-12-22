@@ -8,8 +8,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/hyssedev/steady/internal/monitor"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/hyssedev/steady/internal/monitor"
 )
 
 const (
