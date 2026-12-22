@@ -55,8 +55,9 @@ type serviceView struct {
 }
 
 type barView struct {
-	Class string
-	Label string
+	Class    string
+	Label    string
+	Tabbable bool
 }
 
 type pageView struct {
@@ -209,6 +210,8 @@ func buildBars(days []monitor.DayStats, since time.Time) []barView {
 
 		bars[i] = barView{Class: stateNone, Label: date.Format("Jan 2") + " · No data"}
 	}
+
+	bars[len(bars)-1].Tabbable = true
 
 	return bars
 }

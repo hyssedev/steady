@@ -147,6 +147,11 @@ footer {
 
 .bars i:hover { filter: brightness(1.12); }
 
+.bars i:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
 .bars i::after {
   content: attr(data-tip);
   position: absolute;
@@ -171,7 +176,7 @@ footer {
   .bars i::after { transition: none; }
 }
 
-.bars i:hover::after { opacity: 1; }
+.bars i:hover::after, .bars i:focus-visible::after { opacity: 1; }
 
 .bars i:nth-child(-n+10)::after { left: 0; transform: none; }
 .bars i:nth-last-child(-n+10)::after { left: auto; right: 0; transform: none; }
