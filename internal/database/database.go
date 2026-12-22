@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -101,6 +102,21 @@ func (d Database) SaveChecks(ctx context.Context, results []monitor.CheckResult)
 	return nil
 }
 
+// keeps rows small in the clustered checks table; the page only shows short reasons
+const maxErrorBytes = 200
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+
+	return s[:n]
+}
+
 func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) error {
 	var status, errText any
 
@@ -109,7 +125,7 @@ func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) e
 	}
 
 	if r.Err != nil {
-		errText = r.Err.Error()
+		errText = truncate(r.Err.Error(), maxErrorBytes)
 	}
 
 	if _, err := stmt.ExecContext(
