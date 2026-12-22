@@ -84,6 +84,9 @@ const deleteOldChecksQuery = `
 			LIMIT ?
 		);`
 
+// whole days only: the cutoff day keeps its row, it is the first bar and some of its checks are still stored
+const deleteOldDailyStatsQuery = `DELETE FROM daily_stats WHERE day < ?;`
+
 const dailyStatsQuery = `
 		SELECT d.monitor_id, d.day, d.checks, d.failed
 		FROM monitors m CROSS JOIN daily_stats d ON d.monitor_id = m.id AND d.day >= ?

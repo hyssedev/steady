@@ -9,7 +9,7 @@ import (
 const cleanInterval = time.Hour
 
 type checkDeleter interface {
-	DeleteChecksBefore(ctx context.Context, before time.Time) (int64, error)
+	DeleteBefore(ctx context.Context, before time.Time) (int64, error)
 }
 
 type Cleaner struct {
@@ -53,7 +53,7 @@ func (c Cleaner) clean(ctx context.Context) {
 	start := c.now()
 	before := start.Add(-c.keep)
 
-	deleted, err := c.db.DeleteChecksBefore(ctx, before)
+	deleted, err := c.db.DeleteBefore(ctx, before)
 	if err != nil {
 		if ctx.Err() == nil {
 			c.log.ErrorContext(ctx, "delete old checks", "err", err)

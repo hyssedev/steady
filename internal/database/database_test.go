@@ -954,3 +954,92 @@ func TestRebuildDailyStatsIfBehind(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteBefore(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	dayNum := day0.UnixMilli() / dayMs
+	saved := []monitor.CheckResult{
+		{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+		{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour + time.Hour)},
+		{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour + 2*time.Hour), Success: true},
+		{MonitorID: 2, CheckedAt: day0.Add(2*24*time.Hour + time.Hour), Success: true},
+	}
+
+	type result struct {
+		deleted int64
+		days    []dayRow
+	}
+
+	tests := []struct {
+		name    string
+		before  time.Time
+		closeDB bool
+		want    result
+		wantErr bool
+	}{
+		{
+			name:   "nothing old enough",
+			before: day0,
+			want: result{days: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 2, Checks: 1},
+			}},
+		},
+		{
+			name:   "whole days before the cutoff day go, the cutoff day stays",
+			before: day0.Add(24*time.Hour + 90*time.Minute),
+			want: result{deleted: 2, days: []dayRow{
+				{MonitorID: 1, Day: dayNum + 1, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 2, Checks: 1},
+			}},
+		},
+		{
+			name:    "closed database",
+			before:  day0,
+			closeDB: true,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "delete_before.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), saved); err != nil {
+				t.Fatal(err)
+			}
+
+			if tt.closeDB {
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			deleted, err := db.DeleteBefore(t.Context(), tt.before)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("DeleteBefore() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantErr {
+				return
+			}
+
+			got := result{deleted: deleted, days: dailyStatsRows(t, db)}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("DeleteBefore() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

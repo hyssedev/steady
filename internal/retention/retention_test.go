@@ -16,7 +16,7 @@ type fakeDeleter struct {
 	cutoffs   []time.Time
 }
 
-func (f *fakeDeleter) DeleteChecksBefore(_ context.Context, before time.Time) (int64, error) {
+func (f *fakeDeleter) DeleteBefore(_ context.Context, before time.Time) (int64, error) {
 	if len(f.cutoffs) == f.stopAfter {
 		return 0, context.Canceled
 	}
