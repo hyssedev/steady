@@ -186,7 +186,18 @@ func TestIndexPage(t *testing.T) {
 				{ID: 1, Name: "a", URL: "https://a.com"},
 			}},
 			wantCode:     http.StatusOK,
-			wantContains: `aria-label="Daily availability over the last 90 days">`,
+			wantContains: `aria-label="Daily availability">`,
+		},
+		{
+			name:   "bars group names the uptime window",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{
+				statuses: []monitor.Status{{ID: 1, Name: "a", URL: "https://a.com"}},
+				stats:    []monitor.DayStats{{MonitorID: 1, Day: time.UnixMilli(0), Checks: 200, Failed: 1}},
+			},
+			wantCode:     http.StatusOK,
+			wantContains: `aria-label="Daily availability, 99.50% uptime over 90 days">`,
 		},
 		{
 			name:   "only today's bar is in the tab order",

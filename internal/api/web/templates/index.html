@@ -37,7 +37,7 @@
             <span class="meta {{.State}}">{{.Meta}}</span>
             <span class="uptime">{{.Uptime}}</span>
           </div>
-          <div class="bars" role="group" aria-label="Daily availability over the last 90 days{{if .Uptime}}, {{.Uptime}} uptime{{end}}">
+          <div class="bars" role="group" aria-label="Daily availability{{if .Uptime}}, {{.Uptime}} uptime over 90 days{{end}}">
             {{range .Bars}}<i class="{{.Class}}" role="img" aria-label="{{.Label}}" data-tip="{{.Label}}" tabindex="{{if .Tabbable}}0{{else}}-1{{end}}"></i>{{end}}
           </div>
         </li>

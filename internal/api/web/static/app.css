@@ -199,5 +199,16 @@ footer {
 
 .bars i:hover::after, .bars i:focus-visible::after { opacity: 1; }
 
-.bars i:nth-child(-n+10)::after { left: 0; transform: none; }
-.bars i:nth-last-child(-n+10)::after { left: auto; right: 0; transform: none; }
+/* a tooltip centered on a bar near the end of the row hangs off the page, so each half opens toward the middle */
+@media (width > 500px) {
+  .bars i:nth-child(-n + 45)::after { left: 0; transform: none; }
+  .bars i:nth-child(n + 46)::after { left: auto; right: 0; transform: none; }
+}
+
+/* 90 bars on a phone are about a pixel wide each, too thin to read or tap */
+@media (width <= 500px) {
+  .bars { position: relative; grid-template-columns: repeat(30, minmax(0, 1fr)); }
+  /* a filter would make the bar, not the row, the tooltip's box again */
+  .bars i, .bars i:hover { position: static; filter: none; }
+  .bars i:nth-child(-n + 60) { display: none; }
+}
