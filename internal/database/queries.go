@@ -17,6 +17,14 @@ const createTablesQuery = `
 			latency_ms  INTEGER NOT NULL,
 			error       TEXT,
 			PRIMARY KEY (monitor_id, checked_at)
+		) STRICT, WITHOUT ROWID;
+
+		CREATE TABLE IF NOT EXISTS daily_stats (
+			monitor_id INTEGER NOT NULL REFERENCES monitors(id),
+			day        INTEGER NOT NULL,
+			checks     INTEGER NOT NULL,
+			failed     INTEGER NOT NULL,
+			PRIMARY KEY (monitor_id, day)
 		) STRICT, WITHOUT ROWID;`
 
 const syncMonitorQuery = `
@@ -38,6 +46,28 @@ const insertCheckQuery = `
 		-- a clock stepping back can repeat a timestamp; drop that check instead of failing the batch
 		ON CONFLICT DO NOTHING;`
 
+// day is the UTC day number, checked_at in milliseconds divided by the length of a day
+const upsertDailyStatsQuery = `
+		INSERT INTO daily_stats (monitor_id, day, checks, failed)
+		VALUES (?, ?, 1, ?)
+		ON CONFLICT DO UPDATE SET checks = checks + 1, failed = failed + excluded.failed;`
+
+// true when some monitor has checks older than its oldest daily stats day, as in a database from before daily_stats
+const dailyStatsBehindQuery = `
+		SELECT EXISTS (
+			SELECT 1 FROM monitors m
+			WHERE (SELECT MIN(checked_at) FROM checks WHERE monitor_id = m.id) / ?
+				< COALESCE((SELECT MIN(day) FROM daily_stats WHERE monitor_id = m.id), ?)
+		);`
+
+const clearDailyStatsQuery = `DELETE FROM daily_stats;`
+
+const rebuildDailyStatsQuery = `
+		INSERT INTO daily_stats (monitor_id, day, checks, failed)
+		SELECT monitor_id, checked_at / ?, COUNT(*), COUNT(*) - SUM(success)
+		FROM checks
+		GROUP BY 1, 2;`
+
 const listStatusesQuery = `
 		SELECT m.id, m.name, m.url, c.success, c.status_code, c.latency_ms, c.error, c.checked_at
 		FROM monitors m
@@ -54,10 +84,10 @@ const deleteOldChecksQuery = `
 			LIMIT ?
 		);`
 
-// day buckets are integer divisions of the millisecond timestamp, so they are UTC days
+// whole days only: the cutoff day keeps its row, it is the first bar and some of its checks are still stored
+const deleteOldDailyStatsQuery = `DELETE FROM daily_stats WHERE day < ?;`
+
 const dailyStatsQuery = `
-		SELECT monitor_id, checked_at / ? AS day, COUNT(*), COUNT(*) - SUM(success)
-		FROM checks
-		WHERE checked_at >= ?
-		GROUP BY monitor_id, day
-		ORDER BY monitor_id, day;`
+		SELECT d.monitor_id, d.day, d.checks, d.failed
+		FROM monitors m CROSS JOIN daily_stats d ON d.monitor_id = m.id AND d.day >= ?
+		ORDER BY m.id, d.day;`

@@ -117,9 +117,10 @@ flowchart LR
 
 A scheduler keeps the next due time of every monitor in a min-heap and spreads the first checks across one interval, so
 they do not all fire at once. Due monitors go to a pool of workers that make the HTTP requests. Results go through a
-bounded queue to a single writer that saves them in batches (100 results or one second, whichever comes first). The
-status page reads the stored checks. Checks older than `retention_days` are deleted at startup and then every hour, in
-small batches so check writes are not held up.
+bounded queue to a single writer that saves them in batches (100 results or one second, whichever comes first). In the
+same transaction it keeps a count of checks and failures per monitor per day, and the status page reads those counts, so
+a page load costs the same however much history is stored. Checks and day counts older than `retention_days` are
+deleted at startup and then every hour, in small batches so check writes are not held up.
 
 ## Development
 

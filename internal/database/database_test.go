@@ -735,3 +735,311 @@ func TestTruncate(t *testing.T) {
 		})
 	}
 }
+
+type dayRow struct {
+	MonitorID int64
+	Day       int64
+	Checks    int64
+	Failed    int64
+}
+
+func TestSaveChecksDailyStats(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	dayNum := day0.UnixMilli() / dayMs
+
+	tests := []struct {
+		name    string
+		batches [][]monitor.CheckResult
+		want    []dayRow
+		wantErr bool
+	}{
+		{
+			name: "counts checks and failures per monitor and day",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)},
+				{MonitorID: 2, CheckedAt: day0.Add(time.Hour), Success: true},
+			}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum, Checks: 1},
+			},
+		},
+		{
+			name: "midnight starts a new day",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour - time.Millisecond), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(24 * time.Hour)},
+			}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 1, Failed: 1},
+			},
+		},
+		{
+			name: "adds up across batches",
+			batches: [][]monitor.CheckResult{
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+				{{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)}},
+			},
+			want: []dayRow{{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1}},
+		},
+		{
+			name: "an ignored duplicate is not counted",
+			batches: [][]monitor.CheckResult{
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour)}},
+			},
+			want: []dayRow{{MonitorID: 1, Day: dayNum, Checks: 1}},
+		},
+		{
+			name: "a failed batch counts nothing",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 999, CheckedAt: day0.Add(time.Hour)},
+			}},
+			want:    []dayRow{},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "daily_stats.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			var err error
+			for _, batch := range tt.batches {
+				err = errors.Join(err, db.SaveChecks(t.Context(), batch))
+			}
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("SaveChecks() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if got := dailyStatsRows(t, db); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("daily_stats = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func dailyStatsRows(t *testing.T, db Database) []dayRow {
+	t.Helper()
+
+	rows, err := db.db.QueryContext(t.Context(),
+		"SELECT monitor_id, day, checks, failed FROM daily_stats ORDER BY monitor_id, day")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	got := []dayRow{}
+
+	for rows.Next() {
+		var r dayRow
+		if err := rows.Scan(&r.MonitorID, &r.Day, &r.Checks, &r.Failed); err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return got
+}
+
+func TestRebuildDailyStatsIfBehind(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	day1 := day0.Add(24 * time.Hour)
+	dayNum := day0.UnixMilli() / dayMs
+
+	tests := []struct {
+		name    string
+		saved   []monitor.CheckResult
+		raw     []monitor.CheckResult
+		marker  bool
+		want    []dayRow
+		wantErr bool
+	}{
+		{
+			name: "empty database stays empty",
+			want: []dayRow{},
+		},
+		{
+			name: "checks from before daily stats are counted",
+			raw: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)},
+				{MonitorID: 2, CheckedAt: day1.Add(time.Hour), Success: true},
+			},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 1, Checks: 1},
+			},
+		},
+		{
+			name:   "up to date stats are left alone",
+			saved:  []monitor.CheckResult{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+			marker: true,
+			want:   []dayRow{{MonitorID: 1, Day: dayNum, Checks: 99}},
+		},
+		{
+			name:  "stats that start after the oldest check are rebuilt",
+			saved: []monitor.CheckResult{{MonitorID: 1, CheckedAt: day1.Add(time.Hour), Success: true}},
+			raw:   []monitor.CheckResult{{MonitorID: 1, CheckedAt: day0.Add(time.Hour)}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1, Failed: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 1},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "rebuild.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), tt.saved); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, r := range tt.raw {
+				if _, err := db.db.ExecContext(t.Context(),
+					"INSERT INTO checks (monitor_id, checked_at, success, latency_ms) VALUES (?, ?, ?, 0)",
+					r.MonitorID, r.CheckedAt.UnixMilli(), r.Success,
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if tt.marker {
+				if _, err := db.db.ExecContext(t.Context(), "UPDATE daily_stats SET checks = 99"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := rebuildDailyStatsIfBehind(t.Context(), db.db)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("rebuildDailyStatsIfBehind() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if got := dailyStatsRows(t, db); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("daily_stats = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeleteBefore(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	dayNum := day0.UnixMilli() / dayMs
+	saved := []monitor.CheckResult{
+		{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+		{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour + time.Hour)},
+		{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour + 2*time.Hour), Success: true},
+		{MonitorID: 2, CheckedAt: day0.Add(2*24*time.Hour + time.Hour), Success: true},
+	}
+
+	type result struct {
+		deleted int64
+		days    []dayRow
+	}
+
+	tests := []struct {
+		name    string
+		before  time.Time
+		closeDB bool
+		want    result
+		wantErr bool
+	}{
+		{
+			name:   "nothing old enough",
+			before: day0,
+			want: result{days: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 2, Checks: 1},
+			}},
+		},
+		{
+			name:   "whole days before the cutoff day go, the cutoff day stays",
+			before: day0.Add(24*time.Hour + 90*time.Minute),
+			want: result{deleted: 2, days: []dayRow{
+				{MonitorID: 1, Day: dayNum + 1, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 2, Checks: 1},
+			}},
+		},
+		{
+			name:    "closed database",
+			before:  day0,
+			closeDB: true,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "delete_before.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), saved); err != nil {
+				t.Fatal(err)
+			}
+
+			if tt.closeDB {
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			deleted, err := db.DeleteBefore(t.Context(), tt.before)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("DeleteBefore() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantErr {
+				return
+			}
+
+			got := result{deleted: deleted, days: dailyStatsRows(t, db)}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("DeleteBefore() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
