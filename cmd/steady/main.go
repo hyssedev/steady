@@ -17,6 +17,7 @@ import (
 	"github.com/hyssedev/steady/internal/config"
 	"github.com/hyssedev/steady/internal/database"
 	"github.com/hyssedev/steady/internal/monitor"
+	"github.com/hyssedev/steady/internal/retention"
 	"github.com/hyssedev/steady/internal/scheduler"
 	"github.com/hyssedev/steady/internal/worker"
 )
@@ -24,6 +25,7 @@ import (
 const (
 	readHeaderTimeout = 5 * time.Second
 	shutdownTimeout   = 10 * time.Second
+	day               = 24 * time.Hour
 )
 
 func NewServer(handler http.Handler) *http.Server {
@@ -101,6 +103,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		"interval", cfg.Interval,
 		"timeout", cfg.Timeout,
 		"workers", cfg.Workers,
+		"retention_days", cfg.RetentionDays,
 		"database", cfg.Database,
 	)
 
@@ -124,6 +127,9 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, resultChan, logger)
 	wg.Go(func() { workerPool.Run(workerCtx) })
+
+	cleaner := retention.New(db, time.Duration(cfg.RetentionDays)*day, logger)
+	wg.Go(func() { cleaner.Run(ctx) })
 
 	srv := NewServer(handler)
 	serverErr := serve(logger, srv, ln)

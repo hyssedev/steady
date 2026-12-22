@@ -84,6 +84,7 @@ Steady reads `config.yaml` from the working directory. Unknown keys are rejected
 | `database`  | no       | `steady.db` | Path of the SQLite file                                               |
 | `workers`   | no       | `3`         | Number of concurrent checks, between 1 and 64                         |
 | `log_level` | no       | `info`      | `debug`, `info`, `warn` or `error`                                    |
+| `retention_days` | no  | `90`        | Days of checks to keep, between 1 and 3650; older checks are deleted  |
 | `monitors`  | yes      |             | List of `name` and `url`; names and URLs must be unique, http or https only, no credentials in the URL |
 
 ### What counts as up
@@ -117,7 +118,8 @@ flowchart LR
 A scheduler keeps the next due time of every monitor in a min-heap and spreads the first checks across one interval, so
 they do not all fire at once. Due monitors go to a pool of workers that make the HTTP requests. Results go through a
 bounded queue to a single writer that saves them in batches (100 results or one second, whichever comes first). The
-status page reads the stored checks.
+status page reads the stored checks. Checks older than `retention_days` are deleted at startup and then every hour, in
+small batches so check writes are not held up.
 
 ## Development
 
@@ -137,6 +139,7 @@ internal/database/   SQLite schema and queries
 internal/monitor/    domain types
 internal/scheduler/  min-heap scheduling of due monitors
 internal/worker/     HTTP check workers and the batch writer
+internal/retention/  hourly deletion of checks older than the retention window
 internal/api/        status page, templates and static assets
 ```
 
@@ -148,7 +151,7 @@ Not built yet:
 - A page per service with response time charts
 - Per-monitor intervals
 - Workers that scale with the number of monitors
-- Hourly rollups and retention, so the database stops growing without bound
+- Hourly rollups, so long histories take less space
 - Docker image
 
 ## License
