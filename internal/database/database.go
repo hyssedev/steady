@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -35,6 +36,10 @@ func Open(ctx context.Context, path string) (Database, error) {
 		return Database{}, errors.Join(fmt.Errorf("create tables: %w", err), db.Close())
 	}
 
+	if err = rebuildDailyStatsIfBehind(ctx, db); err != nil {
+		return Database{}, errors.Join(err, db.Close())
+	}
+
 	insertCheck, err := db.PrepareContext(ctx, insertCheckQuery)
 	if err != nil {
 		return Database{}, errors.Join(fmt.Errorf("prepare insert check: %w", err), db.Close())
@@ -54,6 +59,37 @@ func Open(ctx context.Context, path string) (Database, error) {
 
 func (d Database) Close() error {
 	return errors.Join(d.insertCheck.Close(), d.upsertDay.Close(), d.db.Close())
+}
+
+func rebuildDailyStatsIfBehind(ctx context.Context, db *sql.DB) error {
+	var behind bool
+	if err := db.QueryRowContext(ctx, dailyStatsBehindQuery, dayMs, math.MaxInt64).Scan(&behind); err != nil {
+		return fmt.Errorf("check daily stats: %w", err)
+	}
+
+	if !behind {
+		return nil
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin rebuild daily stats: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, clearDailyStatsQuery); err != nil {
+		return fmt.Errorf("clear daily stats: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, rebuildDailyStatsQuery, dayMs); err != nil {
+		return fmt.Errorf("rebuild daily stats: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit rebuild daily stats: %w", err)
+	}
+
+	return nil
 }
 
 // SyncMonitors upserts the monitors and returns copies with their ids set.

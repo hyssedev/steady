@@ -862,3 +862,95 @@ func dailyStatsRows(t *testing.T, db Database) []dayRow {
 
 	return got
 }
+
+func TestRebuildDailyStatsIfBehind(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	day1 := day0.Add(24 * time.Hour)
+	dayNum := day0.UnixMilli() / dayMs
+
+	tests := []struct {
+		name    string
+		saved   []monitor.CheckResult
+		raw     []monitor.CheckResult
+		marker  bool
+		want    []dayRow
+		wantErr bool
+	}{
+		{
+			name: "empty database stays empty",
+			want: []dayRow{},
+		},
+		{
+			name: "checks from before daily stats are counted",
+			raw: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)},
+				{MonitorID: 2, CheckedAt: day1.Add(time.Hour), Success: true},
+			},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum + 1, Checks: 1},
+			},
+		},
+		{
+			name:   "up to date stats are left alone",
+			saved:  []monitor.CheckResult{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+			marker: true,
+			want:   []dayRow{{MonitorID: 1, Day: dayNum, Checks: 99}},
+		},
+		{
+			name:  "stats that start after the oldest check are rebuilt",
+			saved: []monitor.CheckResult{{MonitorID: 1, CheckedAt: day1.Add(time.Hour), Success: true}},
+			raw:   []monitor.CheckResult{{MonitorID: 1, CheckedAt: day0.Add(time.Hour)}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1, Failed: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 1},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "rebuild.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.SaveChecks(t.Context(), tt.saved); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, r := range tt.raw {
+				if _, err := db.db.ExecContext(t.Context(),
+					"INSERT INTO checks (monitor_id, checked_at, success, latency_ms) VALUES (?, ?, ?, 0)",
+					r.MonitorID, r.CheckedAt.UnixMilli(), r.Success,
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if tt.marker {
+				if _, err := db.db.ExecContext(t.Context(), "UPDATE daily_stats SET checks = 99"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := rebuildDailyStatsIfBehind(t.Context(), db.db)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("rebuildDailyStatsIfBehind() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if got := dailyStatsRows(t, db); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("daily_stats = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

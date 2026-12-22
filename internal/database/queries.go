@@ -52,6 +52,22 @@ const upsertDailyStatsQuery = `
 		VALUES (?, ?, 1, ?)
 		ON CONFLICT DO UPDATE SET checks = checks + 1, failed = failed + excluded.failed;`
 
+// true when some monitor has checks older than its oldest daily stats day, as in a database from before daily_stats
+const dailyStatsBehindQuery = `
+		SELECT EXISTS (
+			SELECT 1 FROM monitors m
+			WHERE (SELECT MIN(checked_at) FROM checks WHERE monitor_id = m.id) / ?
+				< COALESCE((SELECT MIN(day) FROM daily_stats WHERE monitor_id = m.id), ?)
+		);`
+
+const clearDailyStatsQuery = `DELETE FROM daily_stats;`
+
+const rebuildDailyStatsQuery = `
+		INSERT INTO daily_stats (monitor_id, day, checks, failed)
+		SELECT monitor_id, checked_at / ?, COUNT(*), COUNT(*) - SUM(success)
+		FROM checks
+		GROUP BY 1, 2;`
+
 const listStatusesQuery = `
 		SELECT m.id, m.name, m.url, c.success, c.status_code, c.latency_ms, c.error, c.checked_at
 		FROM monitors m
