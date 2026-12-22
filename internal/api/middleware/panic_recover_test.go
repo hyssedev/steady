@@ -43,7 +43,7 @@ func TestPanicRecover(t *testing.T) {
 			func() {
 				defer func() { panicked = recover() != nil }()
 
-				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 			}()
 
 			if panicked != tt.wantErr {

@@ -8,8 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hyssedev/steady/internal/monitor"
 	_ "modernc.org/sqlite"
+
+	"github.com/hyssedev/steady/internal/monitor"
 )
 
 // wal + synchronous=normal: no fsync per commit
@@ -28,7 +29,7 @@ func Open(ctx context.Context, path string) (Database, error) {
 		return Database{}, err
 	}
 
-	if _, err := db.ExecContext(ctx, createTablesQuery); err != nil {
+	if _, err = db.ExecContext(ctx, createTablesQuery); err != nil {
 		return Database{}, errors.Join(fmt.Errorf("create tables: %w", err), db.Close())
 	}
 

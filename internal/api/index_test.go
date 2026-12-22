@@ -41,7 +41,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{{
-				Monitor:       monitor.Monitor{ID: 1, Name: "Main site", URL: "https://example.com/health"},
+				ID: 1, Name: "Main site", URL: "https://example.com/health",
 				LastCheckedAt: time.UnixMilli(1_700_000_000_000),
 				LastSuccess:   true, LastStatusCode: 200, LastLatencyMs: 142,
 			}}},
@@ -53,7 +53,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{{
-				Monitor:        monitor.Monitor{ID: 1, Name: "API", URL: "https://api.example.com"},
+				ID: 1, Name: "API", URL: "https://api.example.com",
 				LastCheckedAt:  time.UnixMilli(1_700_000_000_000),
 				LastStatusCode: 503,
 			}}},
@@ -65,7 +65,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{{
-				Monitor: monitor.Monitor{ID: 1, Name: "Blog", URL: "https://blog.example.com"},
+				ID: 1, Name: "Blog", URL: "https://blog.example.com",
 			}}},
 			wantCode:     http.StatusOK,
 			wantContains: "No data yet",
@@ -75,7 +75,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{{
-				Monitor:       monitor.Monitor{ID: 1, Name: "Main site", URL: "https://example.com"},
+				ID: 1, Name: "Main site", URL: "https://example.com",
 				LastCheckedAt: time.UnixMilli(1), LastSuccess: true,
 			}}},
 			wantCode:     http.StatusOK,
@@ -86,7 +86,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
-				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}, LastCheckedAt: time.UnixMilli(1)},
+				{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.UnixMilli(1)},
 			}},
 			wantCode:     http.StatusOK,
 			wantContains: "1 service down",
@@ -96,8 +96,8 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
-				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}, LastCheckedAt: time.UnixMilli(1)},
-				{Monitor: monitor.Monitor{ID: 2, Name: "b", URL: "https://b.com"}, LastCheckedAt: time.UnixMilli(1)},
+				{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.UnixMilli(1)},
+				{ID: 2, Name: "b", URL: "https://b.com", LastCheckedAt: time.UnixMilli(1)},
 			}},
 			wantCode:     http.StatusOK,
 			wantContains: "2 services down",
@@ -115,11 +115,11 @@ func TestIndexPage(t *testing.T) {
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
 				{
-					Monitor:       monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"},
+					ID: 1, Name: "a", URL: "https://a.com",
 					LastCheckedAt: testNow().Add(-90 * time.Second),
 				},
 				{
-					Monitor:       monitor.Monitor{ID: 2, Name: "b", URL: "https://b.com"},
+					ID: 2, Name: "b", URL: "https://b.com",
 					LastCheckedAt: testNow().Add(-8 * time.Second),
 				},
 			}},
@@ -131,7 +131,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{
-				statuses: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}}},
+				statuses: []monitor.Status{{ID: 1, Name: "a", URL: "https://a.com"}},
 			},
 			wantCode:     http.StatusOK,
 			wantContains: "Checks run every 30 s &middot; times in UTC",
@@ -155,7 +155,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{
-				statuses: []monitor.Status{{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}}},
+				statuses: []monitor.Status{{ID: 1, Name: "a", URL: "https://a.com"}},
 				stats: []monitor.DayStats{
 					{MonitorID: 1, Day: time.UnixMilli(0), Checks: 100},
 					{MonitorID: 1, Day: time.UnixMilli(0).AddDate(0, 0, 1), Checks: 100, Failed: 1},
@@ -169,7 +169,7 @@ func TestIndexPage(t *testing.T) {
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
-				{Monitor: monitor.Monitor{ID: 1, Name: "a", URL: "https://a.com"}},
+				{ID: 1, Name: "a", URL: "https://a.com"},
 			}},
 			wantCode:     http.StatusOK,
 			wantContains: `aria-label="Daily availability over the last 90 days">`,

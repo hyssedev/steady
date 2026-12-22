@@ -22,6 +22,8 @@ monitors:
 `
 
 func TestParse(t *testing.T) {
+	t.Parallel()
+
 	want := Config{
 		Listen:   ":8080",
 		Database: "steady.db",
@@ -169,6 +171,8 @@ func TestParse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got, err := parse([]byte(tt.data))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parse() error = %v, wantErr %v", err, tt.wantErr)
@@ -181,6 +185,8 @@ func TestParse(t *testing.T) {
 }
 
 func TestReadConfig(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	validPath := filepath.Join(dir, "valid.yaml")
 	invalidPath := filepath.Join(dir, "invalid.yaml")
@@ -224,6 +230,8 @@ func TestReadConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got, err := ReadConfig(tt.path)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("ReadConfig() error = %v, wantErr %v", err, tt.wantErr)
@@ -236,6 +244,8 @@ func TestReadConfig(t *testing.T) {
 }
 
 func TestParseReportsAllErrors(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name         string
 		data         string
@@ -265,6 +275,8 @@ func TestParseReportsAllErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got, err := parse([]byte(tt.data))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parse() error = %v, wantErr %v", err, tt.wantErr)
