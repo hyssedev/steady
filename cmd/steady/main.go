@@ -33,10 +33,42 @@ func NewServer(handler http.Handler) *http.Server {
 	}
 }
 
+func openDatabase(
+	ctx context.Context,
+	path string,
+	monitors []monitor.Monitor,
+) (database.Database, []monitor.Monitor, error) {
+	db, err := database.Open(ctx, path)
+	if err != nil {
+		return database.Database{}, nil, fmt.Errorf("database %s: %w", path, err)
+	}
+
+	synced, err := db.SyncMonitors(ctx, monitors)
+	if err != nil {
+		return database.Database{}, nil, errors.Join(err, db.Close())
+	}
+
+	return db, synced, nil
+}
+
+func serve(logger *slog.Logger, srv *http.Server, ln net.Listener) <-chan error {
+	serverErr := make(chan error, 1)
+
+	go func() {
+		logger.Info("listening", "addr", ln.Addr().String())
+
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- fmt.Errorf("serve: %w", err)
+		}
+	}()
+
+	return serverErr
+}
+
 func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	cfg, err := config.ReadConfig("config.yaml")
 	if err != nil {
-		return err
+		return fmt.Errorf("config: %w", err)
 	}
 
 	level.Set(cfg.LogLevel)
@@ -54,14 +86,9 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 
 	defer func() { _ = ln.Close() }()
 
-	db, err := database.Open(ctx, cfg.Database)
+	db, monitors, err := openDatabase(ctx, cfg.Database, cfg.Monitors)
 	if err != nil {
 		return err
-	}
-
-	monitors, err := db.SyncMonitors(ctx, cfg.Monitors)
-	if err != nil {
-		return errors.Join(err, db.Close())
 	}
 
 	handler, err := api.NewHandler(logger, db, cfg.Interval)
@@ -99,15 +126,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	wg.Go(func() { workerPool.Run(workerCtx) })
 
 	srv := NewServer(handler)
-	serverErr := make(chan error, 1)
-
-	go func() {
-		logger.Info("listening", "addr", ln.Addr().String())
-
-		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- fmt.Errorf("serve: %w", err)
-		}
-	}()
+	serverErr := serve(logger, srv, ln)
 
 	var runErr error
 
@@ -117,27 +136,38 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		stop()
 	}
 
+	return errors.Join(runErr, shutdown(logger, srv, &wg, cancelWorkers, db))
+}
+
+func shutdown(
+	logger *slog.Logger,
+	srv *http.Server,
+	wg *sync.WaitGroup,
+	cancelWorkers context.CancelFunc,
+	db database.Database,
+) error {
 	logger.Info("shutting down")
 
-	shutdownStart := time.Now()
+	start := time.Now()
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("shut down server: %w", err))
+	var serverErr error
+	if err := srv.Shutdown(ctx); err != nil {
+		serverErr = fmt.Errorf("shut down server: %w", err)
 	}
 
-	stopBackstop := context.AfterFunc(shutdownCtx, cancelWorkers)
+	stopBackstop := context.AfterFunc(ctx, cancelWorkers)
 
 	wg.Wait()
 	stopBackstop()
 
 	closeErr := db.Close()
 
-	logger.Info("stopped", "took", time.Since(shutdownStart))
+	logger.Info("stopped", "took", time.Since(start))
 
-	return errors.Join(runErr, closeErr)
+	return errors.Join(serverErr, closeErr)
 }
 
 func main() {
