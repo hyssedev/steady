@@ -285,7 +285,7 @@ func (d Database) deleteChecksBefore(ctx context.Context, before time.Time, batc
 }
 
 func (d Database) DailyStats(ctx context.Context, since time.Time) ([]monitor.DayStats, error) {
-	rows, err := d.db.QueryContext(ctx, dailyStatsQuery, dayMs, since.UnixMilli())
+	rows, err := d.db.QueryContext(ctx, dailyStatsQuery, since.UnixMilli()/dayMs)
 	if err != nil {
 		return nil, fmt.Errorf("daily stats: %w", err)
 	}

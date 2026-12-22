@@ -84,10 +84,7 @@ const deleteOldChecksQuery = `
 			LIMIT ?
 		);`
 
-// day buckets are integer divisions of the millisecond timestamp, so they are UTC days
 const dailyStatsQuery = `
-		SELECT monitor_id, checked_at / ? AS day, COUNT(*), COUNT(*) - SUM(success)
-		FROM checks
-		WHERE checked_at >= ?
-		GROUP BY monitor_id, day
-		ORDER BY monitor_id, day;`
+		SELECT d.monitor_id, d.day, d.checks, d.failed
+		FROM monitors m CROSS JOIN daily_stats d ON d.monitor_id = m.id AND d.day >= ?
+		ORDER BY m.id, d.day;`
