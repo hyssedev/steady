@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,6 +200,23 @@ func TestSaveChecks(t *testing.T) {
 				SuccessType:   "integer",
 				LatencyMs:     5,
 				Error:         sql.NullString{String: "boom", Valid: true},
+				CheckedAtType: "integer",
+				CheckedAt:     1_700_000_000_123,
+				Rows:          1,
+			},
+		},
+		{
+			name:     "long error is capped",
+			useMonID: true,
+			result: monitor.CheckResult{
+				CheckedAt: checkedAt,
+				LatencyMs: 5,
+				Err:       errors.New(strings.Repeat("x", maxErrorBytes+50)),
+			},
+			want: storedCheck{
+				SuccessType:   "integer",
+				LatencyMs:     5,
+				Error:         sql.NullString{String: strings.Repeat("x", maxErrorBytes), Valid: true},
 				CheckedAtType: "integer",
 				CheckedAt:     1_700_000_000_123,
 				Rows:          1,
@@ -688,4 +706,32 @@ func remainingCheckTimes(t *testing.T, db Database) []int64 {
 	}
 
 	return times
+}
+
+func TestTruncate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		n    int
+		want string
+	}{
+		{name: "shorter than the limit", in: "timeout", n: 10, want: "timeout"},
+		{name: "exactly the limit", in: "timeout", n: 7, want: "timeout"},
+		{name: "cut at the limit", in: "connection refused", n: 10, want: "connection"},
+		{name: "never splits a multi-byte rune", in: "aé", n: 2, want: "a"},
+		{name: "keeps a whole multi-byte rune", in: "aéb", n: 3, want: "aé"},
+		{name: "empty", in: "", n: 5, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := truncate(tt.in, tt.n); got != tt.want {
+				t.Errorf("truncate(%q, %d) = %q, want %q", tt.in, tt.n, got, tt.want)
+			}
+		})
+	}
 }
