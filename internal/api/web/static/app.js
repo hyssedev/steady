@@ -34,8 +34,8 @@ async function refresh() {
 document.addEventListener("keydown", (e) => {
   if (!e.target.matches(".bars i")) return;
 
-  const bars = e.target.parentElement.children;
-  const i = [...bars].indexOf(e.target);
+  const bars = [...e.target.parentElement.children].filter((bar) => bar.checkVisibility());
+  const i = bars.indexOf(e.target);
   const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: bars.length - 1 }[e.key];
   if (next === undefined || !bars[next]) return;
 
