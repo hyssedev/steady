@@ -85,7 +85,7 @@ func (d Database) SaveChecks(ctx context.Context, results []monitor.CheckResult)
 	defer func() { _ = tx.Rollback() }()
 
 	insert := tx.StmtContext(ctx, d.insertCheck)
-	defer insert.Close()
+	defer func() { _ = insert.Close() }()
 
 	for i := range results {
 		if err := insertResult(ctx, insert, &results[i]); err != nil {
@@ -131,7 +131,7 @@ func (d Database) ListStatuses(ctx context.Context) ([]monitor.Status, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list statuses: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	statuses := []monitor.Status{}
 
@@ -173,7 +173,7 @@ func (d Database) DailyStats(ctx context.Context, since time.Time) ([]monitor.Da
 	if err != nil {
 		return nil, fmt.Errorf("daily stats: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	stats := []monitor.DayStats{}
 

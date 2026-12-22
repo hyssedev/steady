@@ -24,17 +24,32 @@ func benchResult(monitorID int64) monitor.CheckResult {
 	}
 }
 
+func openTestDB(tb testing.TB, name string) Database {
+	tb.Helper()
+
+	db, err := Open(tb.Context(), filepath.Join(tb.TempDir(), name))
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	tb.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+
+	return db
+}
+
 func openBench(b *testing.B) (Database, int64) {
 	b.Helper()
 
-	ctx := context.Background()
+	database := openTestDB(b, "bench.db")
 
-	database, err := Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	monitors, err := database.SyncMonitors(ctx, []monitor.Monitor{{Name: "Benchmark", URL: "https://example.com"}})
+	monitors, err := database.SyncMonitors(
+		b.Context(),
+		[]monitor.Monitor{{Name: "Benchmark", URL: "https://example.com"}},
+	)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -50,7 +65,6 @@ func BenchmarkSaveChecks(b *testing.B) {
 			ctx := context.Background()
 
 			database, id := openBench(b)
-			defer database.Close()
 
 			batch := make([]monitor.CheckResult, size)
 			for i := range batch {
@@ -105,7 +119,11 @@ func TestConnectForeignKeys(t *testing.T) {
 
 			db, err := connect(t.Context(), filepath.Join(t.TempDir(), tt.path))
 			if err == nil {
-				defer db.Close()
+				t.Cleanup(func() {
+					if closeErr := db.Close(); closeErr != nil {
+						t.Error(closeErr)
+					}
+				})
 
 				if tt.reconnect {
 					// no idle connections, so the next query opens a new one
@@ -193,11 +211,7 @@ func TestSaveChecks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "check.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openTestDB(t, "check.db")
 
 			monitors, err := db.SyncMonitors(t.Context(), []monitor.Monitor{{Name: "Test", URL: "https://example.com"}})
 			if err != nil {
@@ -263,11 +277,7 @@ func TestSyncMonitors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "sync.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openTestDB(t, "sync.db")
 
 			input := append([]monitor.Monitor{}, tt.in...)
 
@@ -368,11 +378,7 @@ func TestListStatuses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "status.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openTestDB(t, "status.db")
 
 			if _, err := db.SyncMonitors(t.Context(), tt.sync); err != nil {
 				t.Fatal(err)
@@ -383,7 +389,9 @@ func TestListStatuses(t *testing.T) {
 			}
 
 			if tt.closeDB {
-				db.db.Close()
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			got, err := db.ListStatuses(t.Context())
@@ -486,11 +494,7 @@ func TestDailyStats(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			db, err := Open(t.Context(), filepath.Join(t.TempDir(), "daily.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db := openTestDB(t, "daily.db")
 
 			if _, err := db.SyncMonitors(t.Context(), tt.sync); err != nil {
 				t.Fatal(err)
@@ -501,7 +505,9 @@ func TestDailyStats(t *testing.T) {
 			}
 
 			if tt.closeDB {
-				db.db.Close()
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			got, err := db.DailyStats(t.Context(), tt.since)
