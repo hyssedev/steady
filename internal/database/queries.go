@@ -17,6 +17,14 @@ const createTablesQuery = `
 			latency_ms  INTEGER NOT NULL,
 			error       TEXT,
 			PRIMARY KEY (monitor_id, checked_at)
+		) STRICT, WITHOUT ROWID;
+
+		CREATE TABLE IF NOT EXISTS daily_stats (
+			monitor_id INTEGER NOT NULL REFERENCES monitors(id),
+			day        INTEGER NOT NULL,
+			checks     INTEGER NOT NULL,
+			failed     INTEGER NOT NULL,
+			PRIMARY KEY (monitor_id, day)
 		) STRICT, WITHOUT ROWID;`
 
 const syncMonitorQuery = `
@@ -37,6 +45,12 @@ const insertCheckQuery = `
 		VALUES (?, ?, ?, ?, ?, ?)
 		-- a clock stepping back can repeat a timestamp; drop that check instead of failing the batch
 		ON CONFLICT DO NOTHING;`
+
+// day is the UTC day number, checked_at in milliseconds divided by the length of a day
+const upsertDailyStatsQuery = `
+		INSERT INTO daily_stats (monitor_id, day, checks, failed)
+		VALUES (?, ?, 1, ?)
+		ON CONFLICT DO UPDATE SET checks = checks + 1, failed = failed + excluded.failed;`
 
 const listStatusesQuery = `
 		SELECT m.id, m.name, m.url, c.success, c.status_code, c.latency_ms, c.error, c.checked_at

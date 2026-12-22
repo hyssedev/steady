@@ -735,3 +735,130 @@ func TestTruncate(t *testing.T) {
 		})
 	}
 }
+
+type dayRow struct {
+	MonitorID int64
+	Day       int64
+	Checks    int64
+	Failed    int64
+}
+
+func TestSaveChecksDailyStats(t *testing.T) {
+	t.Parallel()
+
+	day0 := time.UnixMilli(1_699_920_000_000).UTC()
+	dayNum := day0.UnixMilli() / dayMs
+
+	tests := []struct {
+		name    string
+		batches [][]monitor.CheckResult
+		want    []dayRow
+		wantErr bool
+	}{
+		{
+			name: "counts checks and failures per monitor and day",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)},
+				{MonitorID: 2, CheckedAt: day0.Add(time.Hour), Success: true},
+			}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1},
+				{MonitorID: 2, Day: dayNum, Checks: 1},
+			},
+		},
+		{
+			name: "midnight starts a new day",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(24*time.Hour - time.Millisecond), Success: true},
+				{MonitorID: 1, CheckedAt: day0.Add(24 * time.Hour)},
+			}},
+			want: []dayRow{
+				{MonitorID: 1, Day: dayNum, Checks: 1},
+				{MonitorID: 1, Day: dayNum + 1, Checks: 1, Failed: 1},
+			},
+		},
+		{
+			name: "adds up across batches",
+			batches: [][]monitor.CheckResult{
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+				{{MonitorID: 1, CheckedAt: day0.Add(2 * time.Hour)}},
+			},
+			want: []dayRow{{MonitorID: 1, Day: dayNum, Checks: 2, Failed: 1}},
+		},
+		{
+			name: "an ignored duplicate is not counted",
+			batches: [][]monitor.CheckResult{
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true}},
+				{{MonitorID: 1, CheckedAt: day0.Add(time.Hour)}},
+			},
+			want: []dayRow{{MonitorID: 1, Day: dayNum, Checks: 1}},
+		},
+		{
+			name: "a failed batch counts nothing",
+			batches: [][]monitor.CheckResult{{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 999, CheckedAt: day0.Add(time.Hour)},
+			}},
+			want:    []dayRow{},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "daily_stats.db")
+
+			if _, err := db.SyncMonitors(t.Context(), []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			var err error
+			for _, batch := range tt.batches {
+				err = errors.Join(err, db.SaveChecks(t.Context(), batch))
+			}
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("SaveChecks() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if got := dailyStatsRows(t, db); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("daily_stats = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func dailyStatsRows(t *testing.T, db Database) []dayRow {
+	t.Helper()
+
+	rows, err := db.db.QueryContext(t.Context(),
+		"SELECT monitor_id, day, checks, failed FROM daily_stats ORDER BY monitor_id, day")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	got := []dayRow{}
+
+	for rows.Next() {
+		var r dayRow
+		if err := rows.Scan(&r.MonitorID, &r.Day, &r.Checks, &r.Failed); err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return got
+}

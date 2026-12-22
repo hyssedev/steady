@@ -22,6 +22,7 @@ const dayMs = int64(24 * time.Hour / time.Millisecond)
 type Database struct {
 	db          *sql.DB
 	insertCheck *sql.Stmt
+	upsertDay   *sql.Stmt
 }
 
 func Open(ctx context.Context, path string) (Database, error) {
@@ -39,14 +40,20 @@ func Open(ctx context.Context, path string) (Database, error) {
 		return Database{}, errors.Join(fmt.Errorf("prepare insert check: %w", err), db.Close())
 	}
 
+	upsertDay, err := db.PrepareContext(ctx, upsertDailyStatsQuery)
+	if err != nil {
+		return Database{}, errors.Join(fmt.Errorf("prepare upsert daily stats: %w", err), db.Close())
+	}
+
 	return Database{
 		db:          db,
 		insertCheck: insertCheck,
+		upsertDay:   upsertDay,
 	}, nil
 }
 
 func (d Database) Close() error {
-	return errors.Join(d.insertCheck.Close(), d.db.Close())
+	return errors.Join(d.insertCheck.Close(), d.upsertDay.Close(), d.db.Close())
 }
 
 // SyncMonitors upserts the monitors and returns copies with their ids set.
@@ -89,8 +96,11 @@ func (d Database) SaveChecks(ctx context.Context, results []monitor.CheckResult)
 	insert := tx.StmtContext(ctx, d.insertCheck)
 	defer func() { _ = insert.Close() }()
 
+	upsert := tx.StmtContext(ctx, d.upsertDay)
+	defer func() { _ = upsert.Close() }()
+
 	for i := range results {
-		if err := insertResult(ctx, insert, &results[i]); err != nil {
+		if err := saveResult(ctx, insert, upsert, &results[i]); err != nil {
 			return err
 		}
 	}
@@ -117,7 +127,26 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
-func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) error {
+// the daily counts are only bumped for a stored check, so an ignored duplicate is not counted twice
+func saveResult(ctx context.Context, insert, upsert *sql.Stmt, r *monitor.CheckResult) error {
+	stored, err := insertResult(ctx, insert, r)
+	if err != nil || !stored {
+		return err
+	}
+
+	var failed int64
+	if !r.Success {
+		failed = 1
+	}
+
+	if _, err := upsert.ExecContext(ctx, r.MonitorID, r.CheckedAt.UnixMilli()/dayMs, failed); err != nil {
+		return fmt.Errorf("save daily stats: %w", err)
+	}
+
+	return nil
+}
+
+func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) (bool, error) {
 	var status, errText any
 
 	if r.StatusCode != 0 {
@@ -128,7 +157,7 @@ func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) e
 		errText = truncate(r.Err.Error(), maxErrorBytes)
 	}
 
-	if _, err := stmt.ExecContext(
+	res, err := stmt.ExecContext(
 		ctx,
 		r.MonitorID,
 		r.Success,
@@ -136,11 +165,17 @@ func insertResult(ctx context.Context, stmt *sql.Stmt, r *monitor.CheckResult) e
 		r.LatencyMs,
 		errText,
 		r.CheckedAt.UnixMilli(),
-	); err != nil {
-		return fmt.Errorf("save check: %w", err)
+	)
+	if err != nil {
+		return false, fmt.Errorf("save check: %w", err)
 	}
 
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("save check: %w", err)
+	}
+
+	return n > 0, nil
 }
 
 func (d Database) ListStatuses(ctx context.Context) ([]monitor.Status, error) {
