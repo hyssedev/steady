@@ -1,32 +1,21 @@
 :root {
-  --bg: #fafaf9;
-  --surface: #ffffff;
-  --line: #e7e5e4;
-  --text: #1c1917;
-  --muted: #78716c;
-  --up: #1f9d63;
-  --warn: #d9951a;
-  --down: #d83a3a;
-  --down-text: #c42b2b;
-  --none: #e7e5e4;
+  color-scheme: light dark;
+  --bg: light-dark(#fafaf9, #0c0c0d);
+  --surface: light-dark(#ffffff, #131315);
+  --line: light-dark(#e7e5e4, #26262a);
+  --text: light-dark(#1c1917, #ececee);
+  --muted: light-dark(#78716c, #8b8b94);
+  --up: light-dark(#1f9d63, #3ec58a);
+  --warn: light-dark(#d9951a, #e0a83a);
+  --down: light-dark(#d83a3a, #f06565);
+  --down-text: light-dark(#c42b2b, #f06565);
+  --none: light-dark(#e7e5e4, #26262a);
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c0c0d;
-    --surface: #131315;
-    --line: #26262a;
-    --text: #ececee;
-    --muted: #8b8b94;
-    --up: #3ec58a;
-    --warn: #e0a83a;
-    --down: #f06565;
-    --down-text: #f06565;
-    --none: #26262a;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 body {
   margin: 0;
@@ -52,8 +41,40 @@ header {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
   font-size: 14px;
 }
+
+.theme {
+  display: inline-flex;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.theme:hover { color: var(--text); }
+
+.theme:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.theme svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.theme .light, .theme .dark { display: none; }
+:root[data-theme] .theme .system { display: none; }
+:root[data-theme="light"] .theme .light { display: block; }
+:root[data-theme="dark"] .theme .dark { display: block; }
 
 main { padding: 8px 0 48px; }
 

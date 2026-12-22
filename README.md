@@ -29,7 +29,7 @@ See [what is planned](#roadmap).
 - **Status page** with a status dot, latest response time, 90 day uptime and a 90 day availability bar per service
 - **Overall status** in the header: all systems operational, or how many services are down
 - **Live updates**: the page refreshes itself every 10 seconds, and pauses while the tab is hidden
-- **Light and dark** themes that follow your system setting
+- **Light and dark** themes that follow your system setting, with a switch to pick one
 - **Single static binary**: templates and assets are embedded, SQLite is pure Go, builds with `CGO_ENABLED=0`
 - **Efficient writes**: results are batched into one transaction instead of one write per check
 - **Graceful shutdown**: running checks finish and pending results are saved before the process exits
