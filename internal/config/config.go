@@ -17,6 +17,9 @@ const (
 	defaultDatabase = "steady.db"
 	defaultWorkers  = 3
 	maxWorkers      = 64
+
+	defaultRetentionDays = 90
+	maxRetentionDays     = 3650
 )
 
 type Config struct {
@@ -27,6 +30,8 @@ type Config struct {
 	Workers  int           `yaml:"workers"`
 	// the zero value is info, so an unset key needs no default
 	LogLevel slog.Level `yaml:"log_level"`
+
+	RetentionDays int `yaml:"retention_days"`
 
 	Monitors []monitor.Monitor `yaml:"monitors"`
 }
@@ -55,6 +60,10 @@ func parse(data []byte) (Config, error) {
 		cfg.Workers = defaultWorkers
 	}
 
+	if cfg.RetentionDays == 0 {
+		cfg.RetentionDays = defaultRetentionDays
+	}
+
 	if err := validate(cfg); err != nil {
 		return Config{}, err
 	}
@@ -79,6 +88,10 @@ func validate(cfg Config) error {
 
 	if cfg.Workers < 1 || cfg.Workers > maxWorkers {
 		errs = append(errs, fmt.Errorf("workers must be between 1 and %d", maxWorkers))
+	}
+
+	if cfg.RetentionDays < 1 || cfg.RetentionDays > maxRetentionDays {
+		errs = append(errs, fmt.Errorf("retention_days must be between 1 and %d", maxRetentionDays))
 	}
 
 	errs = append(errs, validateMonitors(cfg.Monitors))

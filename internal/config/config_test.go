@@ -25,12 +25,13 @@ func TestParse(t *testing.T) {
 	t.Parallel()
 
 	want := Config{
-		Listen:   ":8080",
-		Database: "steady.db",
-		Interval: time.Minute,
-		Timeout:  5 * time.Second,
-		Workers:  3,
-		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
+		Listen:        ":8080",
+		Database:      "steady.db",
+		Interval:      time.Minute,
+		Timeout:       5 * time.Second,
+		Workers:       3,
+		RetentionDays: 90,
+		Monitors:      []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	custom := want
 	custom.Database = "data/custom.db"
@@ -40,6 +41,9 @@ func TestParse(t *testing.T) {
 
 	debug := want
 	debug.LogLevel = slog.LevelDebug
+
+	retention := want
+	retention.RetentionDays = 30
 
 	tests := []struct {
 		name    string
@@ -85,6 +89,21 @@ func TestParse(t *testing.T) {
 		{
 			name:    "too many workers",
 			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nworkers: 65", 1),
+			wantErr: true,
+		},
+		{
+			name: "custom retention",
+			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nretention_days: 30", 1),
+			want: retention,
+		},
+		{
+			name:    "negative retention",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nretention_days: -1", 1),
+			wantErr: true,
+		},
+		{
+			name:    "too long retention",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nretention_days: 3651", 1),
 			wantErr: true,
 		},
 		{
@@ -198,12 +217,13 @@ func TestReadConfig(t *testing.T) {
 	}
 
 	want := Config{
-		Listen:   ":8080",
-		Database: "steady.db",
-		Interval: time.Minute,
-		Timeout:  5 * time.Second,
-		Workers:  3,
-		Monitors: []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
+		Listen:        ":8080",
+		Database:      "steady.db",
+		Interval:      time.Minute,
+		Timeout:       5 * time.Second,
+		Workers:       3,
+		RetentionDays: 90,
+		Monitors:      []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	tests := []struct {
 		name    string
