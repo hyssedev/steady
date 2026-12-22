@@ -1,0 +1,40 @@
+name: label
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: label by title type
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types="feat fix improv chore test docs"
+          type=$(printf '%s' "$TITLE" | sed -nE 's/^([a-z]+)(\(WIP\))?:.*/\1/p')
+          wip=$(printf '%s' "$TITLE" | grep -q '^[a-z]*(WIP):' && echo wip || true)
+
+          add=""
+          remove=""
+          for label in $types wip; do
+            if [ "$label" = "$type" ] || [ "$label" = "$wip" ]; then
+              add="$add,$label"
+            else
+              remove="$remove,$label"
+            fi
+          done
+
+          args=(--remove-label "${remove#,}")
+          if [ -n "$add" ]; then
+            args+=(--add-label "${add#,}")
+          fi
+          gh pr edit "$PR" "${args[@]}"
