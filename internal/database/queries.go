@@ -78,6 +78,7 @@ const listStatusesQuery = `
 		LEFT JOIN checks c ON c.monitor_id = m.id AND c.checked_at = (
 			SELECT MAX(checked_at) FROM checks WHERE monitor_id = m.id
 		)
+		WHERE m.active = 1
 		ORDER BY m.id;`
 
 // the cross join makes each monitor a seek on the (monitor_id, checked_at) key; a plain checked_at filter scans the table
@@ -94,4 +95,5 @@ const deleteOldDailyStatsQuery = `DELETE FROM daily_stats WHERE day < ?;`
 const dailyStatsQuery = `
 		SELECT d.monitor_id, d.day, d.checks, d.failed
 		FROM monitors m CROSS JOIN daily_stats d ON d.monitor_id = m.id AND d.day >= ?
+		WHERE m.active = 1
 		ORDER BY m.id, d.day;`

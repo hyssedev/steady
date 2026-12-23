@@ -446,6 +446,7 @@ func TestListStatuses(t *testing.T) {
 		name    string
 		sync    []monitor.Monitor
 		checks  []monitor.CheckResult
+		resync  []monitor.Monitor
 		closeDB bool
 		want    []monitor.Status
 		wantErr bool
@@ -511,6 +512,25 @@ func TestListStatuses(t *testing.T) {
 			closeDB: true,
 			wantErr: true,
 		},
+		{
+			name: "monitors removed from the config are left out",
+			sync: []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			},
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: older, Success: true, StatusCode: http.StatusOK, LatencyMs: 20},
+				{MonitorID: 2, CheckedAt: older, Success: true, StatusCode: http.StatusOK, LatencyMs: 30},
+			},
+			resync: []monitor.Monitor{{Name: "B", URL: "https://b.example.com"}},
+			want: []monitor.Status{{
+				ID: 2, Name: "B", URL: "https://b.example.com",
+				LastCheckedAt:  older,
+				LastSuccess:    true,
+				LastStatusCode: http.StatusOK,
+				LastLatencyMs:  30,
+			}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -525,6 +545,12 @@ func TestListStatuses(t *testing.T) {
 
 			if err := db.SaveChecks(t.Context(), tt.checks); err != nil {
 				t.Fatal(err)
+			}
+
+			if tt.resync != nil {
+				if _, err := db.SyncMonitors(t.Context(), tt.resync); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			if tt.closeDB {
@@ -556,6 +582,7 @@ func TestDailyStats(t *testing.T) {
 		name    string
 		sync    []monitor.Monitor
 		checks  []monitor.CheckResult
+		resync  []monitor.Monitor
 		since   time.Time
 		closeDB bool
 		want    []monitor.DayStats
@@ -627,6 +654,20 @@ func TestDailyStats(t *testing.T) {
 			closeDB: true,
 			wantErr: true,
 		},
+		{
+			name: "monitors removed from the config are left out",
+			sync: []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			},
+			checks: []monitor.CheckResult{
+				{MonitorID: 1, CheckedAt: day0.Add(time.Hour), Success: true},
+				{MonitorID: 2, CheckedAt: day0.Add(time.Hour)},
+			},
+			resync: []monitor.Monitor{{Name: "B", URL: "https://b.example.com"}},
+			since:  day0,
+			want:   []monitor.DayStats{{MonitorID: 2, Day: day0, Checks: 1, Failed: 1}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -641,6 +682,12 @@ func TestDailyStats(t *testing.T) {
 
 			if err := db.SaveChecks(t.Context(), tt.checks); err != nil {
 				t.Fatal(err)
+			}
+
+			if tt.resync != nil {
+				if _, err := db.SyncMonitors(t.Context(), tt.resync); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			if tt.closeDB {

@@ -88,6 +88,9 @@ Steady reads `config.yaml` from the working directory. Unknown keys are rejected
 | `retention_days` | no  | `90`        | Days of checks to keep, between 1 and 3650; older checks are deleted  |
 | `monitors`  | yes      |             | List of `name` and `url`; names and URLs must be unique, http or https only, no credentials in the URL |
 
+A monitor is identified by its URL. Removing it from the config hides it from the page but keeps its history, and adding
+the same URL back brings the history back. Changing a URL starts a new monitor.
+
 ### What counts as up
 
 A check sends a `GET` request. A response with a status from 200 to 399 is up. Anything else is a failure: a 4xx or 5xx
