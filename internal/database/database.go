@@ -100,6 +100,10 @@ func (d Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.ExecContext(ctx, deactivateMonitorsQuery); err != nil {
+		return nil, fmt.Errorf("deactivate monitors: %w", err)
+	}
+
 	synced := slices.Clone(monitors)
 	now := time.Now().UnixMilli()
 

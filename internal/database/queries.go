@@ -5,7 +5,8 @@ const createTablesQuery = `
 			id         INTEGER PRIMARY KEY,
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			active     INTEGER NOT NULL DEFAULT 1
 		) STRICT;
 
 		-- clustered on (monitor_id, checked_at): rows are stored once, in the order every query reads them
@@ -27,10 +28,13 @@ const createTablesQuery = `
 			PRIMARY KEY (monitor_id, day)
 		) STRICT, WITHOUT ROWID;`
 
+// a monitor removed from the config keeps its row and history, so adding its url back brings them back
+const deactivateMonitorsQuery = `UPDATE monitors SET active = 0;`
+
 const syncMonitorQuery = `
 		INSERT INTO monitors (name, url, created_at)
 		VALUES (?, ?, ?)
-		ON CONFLICT(url) DO UPDATE SET name = excluded.name
+		ON CONFLICT(url) DO UPDATE SET name = excluded.name, active = 1
 		RETURNING id;`
 
 const insertCheckQuery = `

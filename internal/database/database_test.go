@@ -345,6 +345,97 @@ func TestSyncMonitors(t *testing.T) {
 	}
 }
 
+type monitorRow struct {
+	ID     int64
+	URL    string
+	Active bool
+}
+
+func TestSyncMonitorsActive(t *testing.T) {
+	t.Parallel()
+
+	a := monitor.Monitor{Name: "A", URL: "https://a.example.com"}
+	b := monitor.Monitor{Name: "B", URL: "https://b.example.com"}
+
+	tests := []struct {
+		name    string
+		rounds  [][]monitor.Monitor
+		want    []monitorRow
+		wantErr bool
+	}{
+		{
+			name:   "synced monitors are active",
+			rounds: [][]monitor.Monitor{{a, b}},
+			want:   []monitorRow{{1, a.URL, true}, {2, b.URL, true}},
+		},
+		{
+			name:   "removed from the config is inactive",
+			rounds: [][]monitor.Monitor{{a, b}, {a}},
+			want:   []monitorRow{{1, a.URL, true}, {2, b.URL, false}},
+		},
+		{
+			name:   "added back is active under the same id",
+			rounds: [][]monitor.Monitor{{a, b}, {a}, {a, b}},
+			want:   []monitorRow{{1, a.URL, true}, {2, b.URL, true}},
+		},
+		{
+			name:   "empty config leaves every monitor inactive",
+			rounds: [][]monitor.Monitor{{a, b}, {}},
+			want:   []monitorRow{{1, a.URL, false}, {2, b.URL, false}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			db := openTestDB(t, "active.db")
+
+			var err error
+			for _, round := range tt.rounds {
+				_, syncErr := db.SyncMonitors(t.Context(), round)
+				err = errors.Join(err, syncErr)
+			}
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("SyncMonitors() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if got := monitorRows(t, db); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("monitors = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func monitorRows(t *testing.T, db Database) []monitorRow {
+	t.Helper()
+
+	rows, err := db.db.QueryContext(t.Context(), "SELECT id, url, active FROM monitors ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	got := []monitorRow{}
+
+	for rows.Next() {
+		var r monitorRow
+		if err := rows.Scan(&r.ID, &r.URL, &r.Active); err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	return got
+}
+
 func TestListStatuses(t *testing.T) {
 	t.Parallel()
 
