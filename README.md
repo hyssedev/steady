@@ -84,7 +84,7 @@ Steady reads `config.yaml` from the working directory. Unknown keys are rejected
 | `timeout`   | yes      |             | How long a check may take before it counts as failed                  |
 | `database`  | no       | `steady.db` | Path of the SQLite file                                               |
 | `workers`   | no       | `3`         | Number of concurrent checks, between 1 and 64                         |
-| `log_level` | no       | `info`      | `debug`, `info`, `warn` or `error`                                    |
+| `log_level` | no       | `info`      | `debug`, `info`, `warn` or `error`; `debug` also logs every request   |
 | `retention_days` | no  | `90`        | Days of checks to keep, between 1 and 3650; older checks are deleted  |
 | `monitors`  | yes      |             | List of `name` and `url`; names and URLs must be unique, http or https only, no credentials in the URL |
 
