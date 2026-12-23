@@ -52,6 +52,8 @@ func TestGzip(t *testing.T) {
 	tests := []struct {
 		name           string
 		acceptEncoding string
+		status         int
+		encoding       string
 		want           gzipResult
 		wantErr        bool
 	}{
@@ -64,6 +66,24 @@ func TestGzip(t *testing.T) {
 			name: "plain otherwise",
 			want: gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
 		},
+		{
+			name:           "not modified is left alone",
+			acceptEncoding: "gzip",
+			status:         http.StatusNotModified,
+			want:           gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+		},
+		{
+			name:           "byte range is left alone",
+			acceptEncoding: "gzip",
+			status:         http.StatusPartialContent,
+			want:           gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+		},
+		{
+			name:           "already encoded is left alone",
+			acceptEncoding: "gzip",
+			encoding:       "br",
+			want:           gzipResult{Encoding: "br", ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+		},
 	}
 
 	for _, tt := range tests {
@@ -72,6 +92,15 @@ func TestGzip(t *testing.T) {
 
 			h := Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Length", "36")
+
+				if tt.encoding != "" {
+					w.Header().Set("Content-Encoding", tt.encoding)
+				}
+
+				if tt.status != 0 {
+					w.WriteHeader(tt.status)
+				}
+
 				_, _ = io.WriteString(w, page)
 			}))
 

@@ -3,6 +3,7 @@ package middleware
 import (
 	"compress/gzip"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -52,6 +53,7 @@ type gzipResponseWriter struct {
 	wroteHeader bool
 }
 
+// only a full 200 is compressed: a 304 has no body and a 206 is a byte range of the uncompressed file
 func (g *gzipResponseWriter) WriteHeader(code int) {
 	if g.wroteHeader {
 		return
@@ -60,9 +62,11 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 	g.wroteHeader = true
 
 	h := g.Header()
-	h.Del("Content-Length")
-	h.Set("Content-Encoding", "gzip")
-	g.gz = gzip.NewWriter(g.ResponseWriter)
+	if code == http.StatusOK && h.Get("Content-Encoding") == "" {
+		h.Del("Content-Length")
+		h.Set("Content-Encoding", "gzip")
+		g.gz = gzip.NewWriter(g.ResponseWriter)
+	}
 
 	g.ResponseWriter.WriteHeader(code)
 }
@@ -72,7 +76,12 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 		g.WriteHeader(http.StatusOK)
 	}
 
-	n, err := g.gz.Write(p)
+	var out io.Writer = g.ResponseWriter
+	if g.gz != nil {
+		out = g.gz
+	}
+
+	n, err := out.Write(p)
 	if err != nil {
 		return n, fmt.Errorf("write response: %w", err)
 	}
