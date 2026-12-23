@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
 	"net/http"
@@ -131,6 +132,9 @@ func TestGzip(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			req.Header.Set("Accept-Encoding", tt.acceptEncoding)
 
+			// the second response goes through a writer reused from the first
+			h.ServeHTTP(httptest.NewRecorder(), req)
+
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 
@@ -170,3 +174,35 @@ func readGzipResult(res *http.Response) (gzipResult, error) {
 		Body:          string(b),
 	}, err
 }
+
+func BenchmarkGzip(b *testing.B) {
+	page := bytes.Repeat(
+		[]byte(`<i class="up" role="img" aria-label="Dec 22 · 100%" data-tip="Dec 22 · 100%" tabindex="-1"></i>`),
+		10_000,
+	)
+	h := Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	}))
+
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	w := discardWriter{header: http.Header{}}
+
+	b.SetBytes(int64(len(page)))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		clear(w.header)
+		h.ServeHTTP(w, req)
+	}
+}
+
+type discardWriter struct {
+	header http.Header
+}
+
+func (d discardWriter) Header() http.Header       { return d.header }
+func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (discardWriter) WriteHeader(int)             {}

@@ -7,9 +7,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 func Gzip(next http.Handler) http.Handler {
+	// a new gzip writer allocates about 1 MB, so they are reused across requests
+	pool := &sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
 
@@ -19,7 +23,7 @@ func Gzip(next http.Handler) http.Handler {
 			return
 		}
 
-		gw := &gzipResponseWriter{ResponseWriter: w}
+		gw := &gzipResponseWriter{ResponseWriter: w, pool: pool}
 		defer gw.close()
 
 		next.ServeHTTP(gw, r)
@@ -49,6 +53,7 @@ func acceptsGzip(header string) bool {
 type gzipResponseWriter struct {
 	http.ResponseWriter
 
+	pool        *sync.Pool
 	gz          *gzip.Writer
 	wroteHeader bool
 }
@@ -63,9 +68,13 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 
 	h := g.Header()
 	if code == http.StatusOK && h.Get("Content-Encoding") == "" {
-		h.Del("Content-Length")
-		h.Set("Content-Encoding", "gzip")
-		g.gz = gzip.NewWriter(g.ResponseWriter)
+		gz, ok := g.pool.Get().(*gzip.Writer)
+		if ok {
+			h.Del("Content-Length")
+			h.Set("Content-Encoding", "gzip")
+			gz.Reset(g.ResponseWriter)
+			g.gz = gz
+		}
 	}
 
 	g.ResponseWriter.WriteHeader(code)
@@ -102,4 +111,7 @@ func (g *gzipResponseWriter) close() {
 
 	// a failed close means the client went away, there is no one left to tell
 	_ = g.gz.Close()
+
+	g.gz.Reset(io.Discard)
+	g.pool.Put(g.gz)
 }
