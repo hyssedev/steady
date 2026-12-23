@@ -174,7 +174,7 @@ footer {
 }
 
 .bars i::after {
-  content: attr(data-tip);
+  content: attr(aria-label);
   position: absolute;
   bottom: calc(100% + 8px);
   left: 50%;
