@@ -39,7 +39,7 @@ func newHandler(
 	mux.HandleFunc("GET /{$}", h.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", noDirListing(http.FileServerFS(static))))
 
-	return middleware.Gzip(middleware.PanicRecover(logger, mux)), nil
+	return middleware.RequestLog(logger, middleware.Gzip(middleware.PanicRecover(logger, mux))), nil
 }
 
 func noDirListing(next http.Handler) http.Handler {
