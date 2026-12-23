@@ -39,6 +39,7 @@ func TestAcceptsGzip(t *testing.T) {
 
 type gzipResult struct {
 	Encoding      string
+	ContentType   string
 	ContentLength string
 	Vary          string
 	Body          string
@@ -60,29 +61,52 @@ func TestGzip(t *testing.T) {
 		{
 			name:           "compressed when accepted",
 			acceptEncoding: "gzip",
-			want:           gzipResult{Encoding: "gzip", Vary: "Accept-Encoding", Body: page},
+			want: gzipResult{
+				Encoding:    "gzip",
+				Vary:        "Accept-Encoding",
+				ContentType: "text/html; charset=utf-8",
+				Body:        page,
+			},
 		},
 		{
 			name: "plain otherwise",
-			want: gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+			want: gzipResult{
+				ContentLength: "36",
+				Vary:          "Accept-Encoding",
+				ContentType:   "text/html; charset=utf-8",
+				Body:          page,
+			},
 		},
 		{
 			name:           "not modified is left alone",
 			acceptEncoding: "gzip",
 			status:         http.StatusNotModified,
-			want:           gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+			want: gzipResult{
+				ContentLength: "36",
+				Vary:          "Accept-Encoding",
+				Body:          page,
+			},
 		},
 		{
 			name:           "byte range is left alone",
 			acceptEncoding: "gzip",
 			status:         http.StatusPartialContent,
-			want:           gzipResult{ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+			want: gzipResult{
+				ContentLength: "36",
+				Vary:          "Accept-Encoding",
+				Body:          page,
+			},
 		},
 		{
 			name:           "already encoded is left alone",
 			acceptEncoding: "gzip",
 			encoding:       "br",
-			want:           gzipResult{Encoding: "br", ContentLength: "36", Vary: "Accept-Encoding", Body: page},
+			want: gzipResult{
+				Encoding:      "br",
+				ContentLength: "36",
+				Vary:          "Accept-Encoding",
+				Body:          page,
+			},
 		},
 	}
 
@@ -140,6 +164,7 @@ func readGzipResult(res *http.Response) (gzipResult, error) {
 
 	return gzipResult{
 		Encoding:      res.Header.Get("Content-Encoding"),
+		ContentType:   res.Header.Get("Content-Type"),
 		ContentLength: res.Header.Get("Content-Length"),
 		Vary:          res.Header.Get("Vary"),
 		Body:          string(b),

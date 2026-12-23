@@ -73,6 +73,12 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 
 func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 	if !g.wroteHeader {
+		// net/http would sniff the compressed bytes, so sniff the plain ones here
+		h := g.Header()
+		if h.Get("Content-Type") == "" && h.Get("Content-Encoding") == "" {
+			h.Set("Content-Type", http.DetectContentType(p))
+		}
+
 		g.WriteHeader(http.StatusOK)
 	}
 
