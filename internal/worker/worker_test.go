@@ -125,10 +125,12 @@ func TestRunReturns(t *testing.T) {
 	tests := []struct {
 		name      string
 		closeChan bool
+		hungCheck bool
 		want      bool
 	}{
 		{name: "channel closed", closeChan: true, want: true},
 		{name: "context cancelled", want: true},
+		{name: "context cancelled during a hung check", hungCheck: true, want: true},
 	}
 
 	for _, tt := range tests {
@@ -139,9 +141,11 @@ func TestRunReturns(t *testing.T) {
 			defer cancel()
 
 			ch := make(chan monitor.Monitor)
-			if tt.closeChan {
+
+			switch {
+			case tt.closeChan:
 				close(ch)
-			} else {
+			case !tt.hungCheck:
 				cancel()
 			}
 
@@ -152,6 +156,11 @@ func TestRunReturns(t *testing.T) {
 				defer close(done)
 				p.Run(ctx)
 			}()
+
+			if tt.hungCheck {
+				startHungCheck(t, ch)
+				cancel()
+			}
 
 			var got bool
 
@@ -166,6 +175,26 @@ func TestRunReturns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func startHungCheck(t *testing.T, ch chan<- monitor.Monitor) {
+	t.Helper()
+
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	// cleanups run last in first out: release the handler, or closing the server waits on it forever
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	ch <- monitor.Monitor{ID: 1, Name: "hung", URL: srv.URL}
+	<-started
 }
 
 // countingBody reads size zero bytes, or a lot more than the cap when size is negative.

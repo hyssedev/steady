@@ -111,11 +111,6 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 
 	var wg sync.WaitGroup
 
-	// the scheduler stops on signal and closes the channel, the workers then finish their running checks;
-	// their own context is only cancelled if that takes longer than the shutdown timeout
-	workerCtx, cancelWorkers := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelWorkers()
-
 	sched := scheduler.New(cfg.Interval, monitors, workerChan)
 	wg.Go(func() { sched.Run(ctx) })
 
@@ -126,7 +121,9 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 	wg.Go(writer.Run)
 
 	workerPool := worker.New(cfg.Workers, cfg.Timeout, workerChan, resultChan, logger)
-	wg.Go(func() { workerPool.Run(workerCtx) })
+	// running checks are cancelled on signal rather than awaited: a hung site would hold the stop for the whole
+	// check timeout, and a cancelled check is dropped, not stored as a failure
+	wg.Go(func() { workerPool.Run(ctx) })
 
 	cleaner := retention.New(db, time.Duration(cfg.RetentionDays)*day, logger)
 	wg.Go(func() { cleaner.Run(ctx) })
@@ -142,14 +139,13 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		stop()
 	}
 
-	return errors.Join(runErr, shutdown(logger, srv, &wg, cancelWorkers, db))
+	return errors.Join(runErr, shutdown(logger, srv, &wg, db))
 }
 
 func shutdown(
 	logger *slog.Logger,
 	srv *http.Server,
 	wg *sync.WaitGroup,
-	cancelWorkers context.CancelFunc,
 	db database.Database,
 ) error {
 	logger.Info("shutting down")
@@ -164,10 +160,7 @@ func shutdown(
 		serverErr = fmt.Errorf("shut down server: %w", err)
 	}
 
-	stopBackstop := context.AfterFunc(ctx, cancelWorkers)
-
 	wg.Wait()
-	stopBackstop()
 
 	closeErr := db.Close()
 

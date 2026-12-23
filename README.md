@@ -32,7 +32,8 @@ See [what is planned](#roadmap).
 - **Light and dark** themes that follow your system setting, with a switch to pick one
 - **Single static binary**: templates and assets are embedded, SQLite is pure Go, builds with `CGO_ENABLED=0`
 - **Efficient writes**: results are batched into one transaction instead of one write per check
-- **Graceful shutdown**: running checks finish and pending results are saved before the process exits
+- **Graceful shutdown**: running checks are cancelled, so a stop takes a fraction of a second even while a site
+  hangs, and pending results are saved before the process exits
 
 ## Quick start
 
