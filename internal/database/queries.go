@@ -5,7 +5,8 @@ const createTablesQuery = `
 			id         INTEGER PRIMARY KEY,
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			active     INTEGER NOT NULL DEFAULT 1
 		) STRICT;
 
 		-- clustered on (monitor_id, checked_at): rows are stored once, in the order every query reads them
@@ -27,10 +28,13 @@ const createTablesQuery = `
 			PRIMARY KEY (monitor_id, day)
 		) STRICT, WITHOUT ROWID;`
 
+// a monitor removed from the config keeps its row and history, so adding its url back brings them back
+const deactivateMonitorsQuery = `UPDATE monitors SET active = 0;`
+
 const syncMonitorQuery = `
 		INSERT INTO monitors (name, url, created_at)
 		VALUES (?, ?, ?)
-		ON CONFLICT(url) DO UPDATE SET name = excluded.name
+		ON CONFLICT(url) DO UPDATE SET name = excluded.name, active = 1
 		RETURNING id;`
 
 const insertCheckQuery = `
@@ -74,6 +78,7 @@ const listStatusesQuery = `
 		LEFT JOIN checks c ON c.monitor_id = m.id AND c.checked_at = (
 			SELECT MAX(checked_at) FROM checks WHERE monitor_id = m.id
 		)
+		WHERE m.active = 1
 		ORDER BY m.id;`
 
 // the cross join makes each monitor a seek on the (monitor_id, checked_at) key; a plain checked_at filter scans the table
@@ -90,4 +95,5 @@ const deleteOldDailyStatsQuery = `DELETE FROM daily_stats WHERE day < ?;`
 const dailyStatsQuery = `
 		SELECT d.monitor_id, d.day, d.checks, d.failed
 		FROM monitors m CROSS JOIN daily_stats d ON d.monitor_id = m.id AND d.day >= ?
+		WHERE m.active = 1
 		ORDER BY m.id, d.day;`
