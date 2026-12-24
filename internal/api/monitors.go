@@ -221,7 +221,8 @@ func toBarView(date time.Time, d monitor.DayStats) barView {
 
 	switch {
 	case d.Failed == 0:
-		return barView{Class: "ok", Label: label}
+		// no class: a bar is green unless styled otherwise, and healthy days are most of the page
+		return barView{Label: label}
 	case d.Failed*100 >= d.Checks*outagePercent:
 		return barView{Class: stateDown, Label: label + " · outage"}
 	default:
