@@ -382,7 +382,7 @@ func TestBuildBars(t *testing.T) {
 			name:  "clean day",
 			input: []monitor.DayStats{day(0, 100, 0)},
 			want: map[int]barView{
-				0: {Class: "ok", Label: "Sep 23 · 100%"},
+				0: {Label: "Sep 23 · 100%"},
 				1: {Class: "none", Label: "Sep 24 · No data"},
 			},
 		},
@@ -405,20 +405,20 @@ func TestBuildBars(t *testing.T) {
 			name:  "gaps stay no data and days keep their position",
 			input: []monitor.DayStats{day(0, 10, 0), day(7, 10, 0)},
 			want: map[int]barView{
-				0: {Class: "ok", Label: "Sep 23 · 100%"},
+				0: {Label: "Sep 23 · 100%"},
 				6: {Class: "none", Label: "Sep 29 · No data"},
-				7: {Class: "ok", Label: "Sep 30 · 100%"},
+				7: {Label: "Sep 30 · 100%"},
 			},
 		},
 		{
 			name:  "days before the window are skipped",
 			input: []monitor.DayStats{day(-3, 10, 10), day(0, 10, 0)},
-			want:  map[int]barView{0: {Class: "ok", Label: "Sep 23 · 100%"}},
+			want:  map[int]barView{0: {Label: "Sep 23 · 100%"}},
 		},
 		{
 			name:  "today is the last bar",
 			input: []monitor.DayStats{day(89, 10, 0)},
-			want:  map[int]barView{89: {Class: "ok", Label: "Dec 21 · 100%", Tabbable: true}},
+			want:  map[int]barView{89: {Label: "Dec 21 · 100%", Tabbable: true}},
 		},
 	}
 
