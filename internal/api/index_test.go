@@ -207,7 +207,7 @@ func TestIndexPage(t *testing.T) {
 				{ID: 1, Name: "a", URL: "https://a.com"},
 			}},
 			wantCode:     http.StatusOK,
-			wantContains: `aria-label="Dec 20 · No data" tabindex="-1"></i><i class="none" role="img" aria-label="Dec 21 · No data" tabindex="0"></i>`,
+			wantContains: `aria-label="Dec 20 · No data"></i><i class="none" role="img" aria-label="Dec 21 · No data" tabindex="0"></i>`,
 		},
 		{
 			name:     "stats failure",
