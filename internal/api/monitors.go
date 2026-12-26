@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -270,6 +271,30 @@ func toServiceView(s *monitor.Status) serviceView {
 	return v
 }
 
+// down first, then not yet checked, then up; stable, so each group keeps the config order
+func problemsFirst(services []serviceView) {
+	slices.SortStableFunc(services, func(a, b serviceView) int {
+		return stateRank(a.State) - stateRank(b.State)
+	})
+}
+
+const (
+	rankDown = iota
+	rankNone
+	rankUp
+)
+
+func stateRank(state string) int {
+	switch state {
+	case stateDown:
+		return rankDown
+	case stateNone:
+		return rankNone
+	default:
+		return rankUp
+	}
+}
+
 func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	statuses, err := h.store.ListStatuses(r.Context())
 	if err != nil {
@@ -298,6 +323,8 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		services[i].Uptime = formatUptime(totalsOf(days[statuses[i].ID]))
 		services[i].Bars = buildBars(days[statuses[i].ID], since)
 	}
+
+	problemsFirst(services)
 
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer

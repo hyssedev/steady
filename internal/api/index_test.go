@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ func TestIndexPage(t *testing.T) {
 		store        fakeStore
 		wantCode     int
 		wantContains string
+		wantOrder    []string
 	}{
 		{
 			name:         "root serves the page",
@@ -200,6 +202,21 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `aria-label="Daily availability, 99.50% uptime over 90 days">`,
 		},
 		{
+			name:   "down monitors are listed first",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{
+					ID: 1, Name: "healthy", URL: "https://a.com",
+					LastCheckedAt: time.Unix(1, 0),
+					LastSuccess:   true,
+				},
+				{ID: 2, Name: "broken", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+			}},
+			wantCode:  http.StatusOK,
+			wantOrder: []string{`class="name">broken<`, `class="name">healthy<`},
+		},
+		{
 			name:   "only today's bar is in the tab order",
 			method: http.MethodGet,
 			path:   "/",
@@ -243,6 +260,16 @@ func TestIndexPage(t *testing.T) {
 
 			if !strings.Contains(rec.Body.String(), tt.wantContains) {
 				t.Errorf("%s %s body does not contain %q", tt.method, tt.path, tt.wantContains)
+			}
+
+			rest := rec.Body.String()
+			for _, want := range tt.wantOrder {
+				i := strings.Index(rest, want)
+				if i < 0 {
+					t.Fatalf("%s %s body does not contain %q after the strings before it", tt.method, tt.path, want)
+				}
+
+				rest = rest[i+len(want):]
 			}
 		})
 	}
@@ -491,6 +518,54 @@ func TestFormatAgo(t *testing.T) {
 
 			if got := formatAgo(tt.input); got != tt.want {
 				t.Errorf("formatAgo(%v) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProblemsFirst(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input []serviceView
+		want  []string
+	}{
+		{name: "empty", input: []serviceView{}, want: []string{}},
+		{
+			name: "down, then no data, then up",
+			input: []serviceView{
+				{Name: "a", State: stateUp},
+				{Name: "b", State: stateNone},
+				{Name: "c", State: stateDown},
+			},
+			want: []string{"c", "b", "a"},
+		},
+		{
+			name: "each group keeps the config order",
+			input: []serviceView{
+				{Name: "a", State: stateUp},
+				{Name: "b", State: stateDown},
+				{Name: "c", State: stateUp},
+				{Name: "d", State: stateDown},
+			},
+			want: []string{"b", "d", "a", "c"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			problemsFirst(tt.input)
+
+			got := make([]string, len(tt.input))
+			for i := range tt.input {
+				got[i] = tt.input[i].Name
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("problemsFirst() order = %v, want %v", got, tt.want)
 			}
 		})
 	}
