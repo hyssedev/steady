@@ -6,7 +6,8 @@ const createTablesQuery = `
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
 			created_at INTEGER NOT NULL,
-			active     INTEGER NOT NULL DEFAULT 1
+			active     INTEGER NOT NULL DEFAULT 1,
+			position   INTEGER NOT NULL DEFAULT 0
 		) STRICT;
 
 		-- clustered on (monitor_id, checked_at): rows are stored once, in the order every query reads them
@@ -32,9 +33,9 @@ const createTablesQuery = `
 const deactivateMonitorsQuery = `UPDATE monitors SET active = 0;`
 
 const syncMonitorQuery = `
-		INSERT INTO monitors (name, url, created_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(url) DO UPDATE SET name = excluded.name, active = 1
+		INSERT INTO monitors (name, url, created_at, position)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET name = excluded.name, active = 1, position = excluded.position
 		RETURNING id;`
 
 const insertCheckQuery = `
@@ -79,7 +80,8 @@ const listStatusesQuery = `
 			SELECT MAX(checked_at) FROM checks WHERE monitor_id = m.id
 		)
 		WHERE m.active = 1
-		ORDER BY m.id;`
+		-- the config order; ids keep the order monitors were first added in
+		ORDER BY m.position;`
 
 // the cross join makes each monitor a seek on the (monitor_id, checked_at) key; a plain checked_at filter scans the table
 const deleteOldChecksQuery = `
