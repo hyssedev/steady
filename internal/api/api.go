@@ -13,14 +13,20 @@ import (
 	"github.com/hyssedev/steady/internal/api/web"
 )
 
-func NewHandler(logger *slog.Logger, store monitorStore, interval time.Duration) (http.Handler, error) {
-	return newHandler(logger, store, interval, time.Now)
+func NewHandler(
+	logger *slog.Logger,
+	store monitorStore,
+	interval time.Duration,
+	pageSize int,
+) (http.Handler, error) {
+	return newHandler(logger, store, interval, pageSize, time.Now)
 }
 
 func newHandler(
 	logger *slog.Logger,
 	store monitorStore,
 	interval time.Duration,
+	pageSize int,
 	now func() time.Time,
 ) (http.Handler, error) {
 	tmpl, err := template.ParseFS(web.FS, "templates/*.html")
@@ -33,7 +39,7 @@ func newHandler(
 		return nil, fmt.Errorf("static files: %w", err)
 	}
 
-	h := handlers{log: logger, store: store, tmpl: tmpl, interval: interval, now: now}
+	h := handlers{log: logger, store: store, tmpl: tmpl, interval: interval, pageSize: pageSize, now: now}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)

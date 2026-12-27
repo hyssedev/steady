@@ -35,6 +35,7 @@ type handlers struct {
 	tmpl  *template.Template
 
 	interval time.Duration
+	pageSize int
 	now      func() time.Time
 }
 
@@ -45,6 +46,8 @@ const (
 )
 
 type serviceView struct {
+	id int64
+
 	Name  string
 	Host  string
 	State string
@@ -76,13 +79,14 @@ type updatedView struct {
 	Ago   string
 }
 
-func toPageView(services []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
-	state, text := overallStatus(services)
+// the summary counts every monitor, the list shows only this page
+func toPageView(all, shown []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
+	state, text := overallStatus(all)
 
 	return pageView{
 		StatusState: state,
 		StatusText:  text,
-		Services:    services,
+		Services:    shown,
 		Year:        now.Year(),
 		Interval:    formatInterval(interval),
 		Updated:     toUpdatedView(latest, now),
@@ -252,7 +256,7 @@ func statsSince(now time.Time) time.Time {
 }
 
 func toServiceView(s *monitor.Status) serviceView {
-	v := serviceView{Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
+	v := serviceView{id: s.ID, Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
 
 	if u, err := url.Parse(s.URL); err == nil && u.Host != "" {
 		v.Host = u.Host
@@ -295,6 +299,20 @@ func stateRank(state string) int {
 	}
 }
 
+// pageNumber reads ?page; a page past the end shows the last one, so a refresh after monitors were removed still works
+func pageNumber(raw string, pages int) (int, bool) {
+	if raw == "" {
+		return 1, true
+	}
+
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, false
+	}
+
+	return min(n, pages), true
+}
+
 func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	statuses, err := h.store.ListStatuses(r.Context())
 	if err != nil {
@@ -315,16 +333,30 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	days := groupDays(stats)
-
 	services := make([]serviceView, len(statuses))
 	for i := range statuses {
 		services[i] = toServiceView(&statuses[i])
-		services[i].Uptime = formatUptime(totalsOf(days[statuses[i].ID]))
-		services[i].Bars = buildBars(days[statuses[i].ID], since)
 	}
 
 	problemsFirst(services)
+
+	pages := max(1, (len(services)+h.pageSize-1)/h.pageSize)
+
+	page, ok := pageNumber(r.URL.Query().Get("page"), pages)
+	if !ok {
+		http.Error(w, "400 - Bad Request", http.StatusBadRequest)
+
+		return
+	}
+
+	// bars are only built for the rows on this page
+	days := groupDays(stats)
+	shown := services[(page-1)*h.pageSize : min(page*h.pageSize, len(services))]
+
+	for i := range shown {
+		shown[i].Uptime = formatUptime(totalsOf(days[shown[i].id]))
+		shown[i].Bars = buildBars(days[shown[i].id], since)
+	}
 
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
@@ -332,7 +364,7 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	if err = h.tmpl.ExecuteTemplate(
 		&buf,
 		"index.html",
-		toPageView(services, now, h.interval, latestCheck(statuses)),
+		toPageView(services, shown, now, h.interval, latestCheck(statuses)),
 	); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)

@@ -93,7 +93,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 		return err
 	}
 
-	handler, err := api.NewHandler(logger, db, cfg.Interval)
+	handler, err := api.NewHandler(logger, db, cfg.Interval, cfg.PageSize)
 	if err != nil {
 		return errors.Join(err, db.Close())
 	}

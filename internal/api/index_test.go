@@ -15,6 +15,12 @@ import (
 func TestIndexPage(t *testing.T) {
 	t.Parallel()
 
+	threeMonitors := []monitor.Status{
+		{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.Unix(1, 0)},
+		{ID: 2, Name: "b", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+		{ID: 3, Name: "c", URL: "https://c.com", LastCheckedAt: time.Unix(1, 0)},
+	}
+
 	tests := []struct {
 		name         string
 		method       string
@@ -22,6 +28,7 @@ func TestIndexPage(t *testing.T) {
 		store        fakeStore
 		wantCode     int
 		wantContains string
+		wantAbsent   string
 		wantOrder    []string
 	}{
 		{
@@ -217,6 +224,49 @@ func TestIndexPage(t *testing.T) {
 			wantOrder: []string{`class="name">broken<`, `class="name">healthy<`},
 		},
 		{
+			name:         "first page holds page size monitors",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">b<`,
+			wantAbsent:   `class="name">c<`,
+		},
+		{
+			name:         "second page holds the rest",
+			method:       http.MethodGet,
+			path:         "/?page=2",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">c<`,
+			wantAbsent:   `class="name">a<`,
+		},
+		{
+			name:         "page past the end shows the last page",
+			method:       http.MethodGet,
+			path:         "/?page=9",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">c<`,
+			wantAbsent:   `class="name">a<`,
+		},
+		{
+			name:         "summary counts monitors on every page",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: "3 services down",
+		},
+		{
+			name:         "page that is not a number",
+			method:       http.MethodGet,
+			path:         "/?page=x",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusBadRequest,
+			wantContains: "400",
+		},
+		{
 			name:   "only today's bar is in the tab order",
 			method: http.MethodGet,
 			path:   "/",
@@ -260,6 +310,10 @@ func TestIndexPage(t *testing.T) {
 
 			if !strings.Contains(rec.Body.String(), tt.wantContains) {
 				t.Errorf("%s %s body does not contain %q", tt.method, tt.path, tt.wantContains)
+			}
+
+			if tt.wantAbsent != "" && strings.Contains(rec.Body.String(), tt.wantAbsent) {
+				t.Errorf("%s %s body contains %q", tt.method, tt.path, tt.wantAbsent)
 			}
 
 			rest := rec.Body.String()
@@ -566,6 +620,41 @@ func TestProblemsFirst(t *testing.T) {
 
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("problemsFirst() order = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPageNumber(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		raw     string
+		pages   int
+		want    int
+		wantErr bool
+	}{
+		{name: "missing is the first page", raw: "", pages: 3, want: 1},
+		{name: "in range", raw: "2", pages: 3, want: 2},
+		{name: "past the end is the last page", raw: "7", pages: 3, want: 3},
+		{name: "zero", raw: "0", pages: 3, wantErr: true},
+		{name: "negative", raw: "-1", pages: 3, wantErr: true},
+		{name: "not a number", raw: "two", pages: 3, wantErr: true},
+		{name: "too large for an int", raw: "99999999999999999999", pages: 3, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := pageNumber(tt.raw, tt.pages)
+			if ok == tt.wantErr {
+				t.Fatalf("pageNumber(%q) ok = %v, wantErr %v", tt.raw, ok, tt.wantErr)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("pageNumber(%q) = %d, want %d", tt.raw, got, tt.want)
 			}
 		})
 	}
