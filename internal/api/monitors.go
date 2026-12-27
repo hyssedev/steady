@@ -71,6 +71,32 @@ type pageView struct {
 	Year        int
 	Interval    string
 	Updated     *updatedView
+	Pager       *pagerView
+}
+
+type pagerView struct {
+	Page  int
+	Pages int
+	Prev  int
+	Next  int
+}
+
+// nil when everything fits on one page; Prev and Next are 0 at the ends
+func toPagerView(page, pages int) *pagerView {
+	if pages <= 1 {
+		return nil
+	}
+
+	v := &pagerView{Page: page, Pages: pages}
+	if page > 1 {
+		v.Prev = page - 1
+	}
+
+	if page < pages {
+		v.Next = page + 1
+	}
+
+	return v
 }
 
 type updatedView struct {
@@ -358,13 +384,16 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		shown[i].Bars = buildBars(days[shown[i].id], since)
 	}
 
+	view := toPageView(services, shown, now, h.interval, latestCheck(statuses))
+	view.Pager = toPagerView(page, pages)
+
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
 
 	if err = h.tmpl.ExecuteTemplate(
 		&buf,
 		"index.html",
-		toPageView(services, shown, now, h.interval, latestCheck(statuses)),
+		view,
 	); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)

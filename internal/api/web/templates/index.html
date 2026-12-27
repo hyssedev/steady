@@ -43,6 +43,13 @@
         </li>
         {{end}}
       </ul>
+      {{with .Pager}}
+      <nav class="pager" aria-label="Pages">
+        {{if .Prev}}<a href="?page={{.Prev}}" rel="prev">Previous</a>{{else}}<span></span>{{end}}
+        <span>Page {{.Page}} of {{.Pages}}</span>
+        {{if .Next}}<a href="?page={{.Next}}" rel="next">Next</a>{{else}}<span></span>{{end}}
+      </nav>
+      {{end}}
       {{else}}
       <p class="empty">No monitors yet.</p>
       {{end}}

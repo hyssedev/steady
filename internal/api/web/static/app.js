@@ -15,7 +15,8 @@ async function refresh() {
   if (document.hidden) return;
 
   try {
-    const res = await fetch("/", { headers: { Accept: "text/html" } });
+    // keep the page the visitor is on
+    const res = await fetch(location.pathname + location.search, { headers: { Accept: "text/html" } });
     if (!res.ok) return;
 
     const focused = document.activeElement.matches(".bars i") ? barPosition(document.activeElement) : null;
