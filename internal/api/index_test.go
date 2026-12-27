@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `aria-label="Daily availability, 99.50% uptime over 90 days">`,
 		},
 		{
-			name:   "down monitors are listed first",
+			name:   "config order by default",
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
@@ -221,7 +222,30 @@ func TestIndexPage(t *testing.T) {
 				{ID: 2, Name: "broken", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
 			}},
 			wantCode:  http.StatusOK,
+			wantOrder: []string{`class="name">healthy<`, `class="name">broken<`},
+		},
+		{
+			name:   "status sort lists down monitors first",
+			method: http.MethodGet,
+			path:   "/?sort=status",
+			store: fakeStore{statuses: []monitor.Status{
+				{
+					ID: 1, Name: "healthy", URL: "https://a.com",
+					LastCheckedAt: time.Unix(1, 0),
+					LastSuccess:   true,
+				},
+				{ID: 2, Name: "broken", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+			}},
+			wantCode:  http.StatusOK,
 			wantOrder: []string{`class="name">broken<`, `class="name">healthy<`},
+		},
+		{
+			name:         "unknown sort",
+			method:       http.MethodGet,
+			path:         "/?sort=random",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusBadRequest,
+			wantContains: "400",
 		},
 		{
 			name:         "first page holds page size monitors",
@@ -604,49 +628,49 @@ func TestFormatAgo(t *testing.T) {
 	}
 }
 
-func TestProblemsFirst(t *testing.T) {
+func TestSortOrder(t *testing.T) {
 	t.Parallel()
 
+	services := []serviceView{
+		{Name: "a", State: stateUp},
+		{Name: "b", State: stateDown},
+		{Name: "c", State: stateNone},
+		{Name: "d", State: stateDown},
+	}
+
 	tests := []struct {
-		name  string
-		input []serviceView
-		want  []string
+		name    string
+		raw     string
+		want    []string
+		wantErr bool
 	}{
-		{name: "empty", input: []serviceView{}, want: []string{}},
-		{
-			name: "down, then no data, then up",
-			input: []serviceView{
-				{Name: "a", State: stateUp},
-				{Name: "b", State: stateNone},
-				{Name: "c", State: stateDown},
-			},
-			want: []string{"c", "b", "a"},
-		},
-		{
-			name: "each group keeps the config order",
-			input: []serviceView{
-				{Name: "a", State: stateUp},
-				{Name: "b", State: stateDown},
-				{Name: "c", State: stateUp},
-				{Name: "d", State: stateDown},
-			},
-			want: []string{"b", "d", "a", "c"},
-		},
+		{name: "missing keeps the config order", raw: "", want: []string{"a", "b", "c", "d"}},
+		{name: "config", raw: "config", want: []string{"a", "b", "c", "d"}},
+		{name: "status, ties in config order", raw: "status", want: []string{"b", "d", "c", "a"}},
+		{name: "unknown", raw: "random", wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			problemsFirst(tt.input)
-
-			got := make([]string, len(tt.input))
-			for i := range tt.input {
-				got[i] = tt.input[i].Name
+			order, ok := sortOrder(tt.raw)
+			if ok == tt.wantErr {
+				t.Fatalf("sortOrder(%q) ok = %v, wantErr %v", tt.raw, ok, tt.wantErr)
 			}
 
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("problemsFirst() order = %v, want %v", got, tt.want)
+			sorted := slices.Clone(services)
+			if order != nil {
+				slices.SortStableFunc(sorted, order)
+			}
+
+			got := make([]string, len(sorted))
+			for i := range sorted {
+				got[i] = sorted[i].Name
+			}
+
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("sortOrder(%q) order = %v, want %v", tt.raw, got, tt.want)
 			}
 		})
 	}

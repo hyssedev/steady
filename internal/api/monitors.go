@@ -301,11 +301,26 @@ func toServiceView(s *monitor.Status) serviceView {
 	return v
 }
 
-// down first, then not yet checked, then up; stable, so each group keeps the config order
-func problemsFirst(services []serviceView) {
-	slices.SortStableFunc(services, func(a, b serviceView) int {
-		return stateRank(a.State) - stateRank(b.State)
-	})
+const (
+	sortConfig = "config"
+	sortStatus = "status"
+)
+
+// sortOrder reads ?sort; nil keeps the config order the rows come in, and a stable sort keeps it for ties
+func sortOrder(raw string) (func(a, b serviceView) int, bool) {
+	switch raw {
+	case "", sortConfig:
+		return nil, true
+	case sortStatus:
+		return byStatus, true
+	default:
+		return nil, false
+	}
+}
+
+// down first, then not yet checked, then up
+func byStatus(a, b serviceView) int {
+	return stateRank(a.State) - stateRank(b.State)
 }
 
 const (
@@ -364,7 +379,16 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		services[i] = toServiceView(&statuses[i])
 	}
 
-	problemsFirst(services)
+	order, ok := sortOrder(r.URL.Query().Get("sort"))
+	if !ok {
+		http.Error(w, "400 - Bad Request", http.StatusBadRequest)
+
+		return
+	}
+
+	if order != nil {
+		slices.SortStableFunc(services, order)
+	}
 
 	pages := max(1, (len(services)+h.pageSize-1)/h.pageSize)
 
