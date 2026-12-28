@@ -75,6 +75,29 @@ type pageView struct {
 	Interval    string
 	Updated     *updatedView
 	Pager       *pagerView
+	Sort        string
+	Sorts       []sortOption
+}
+
+type sortOption struct {
+	Value    string
+	Label    string
+	Selected bool
+}
+
+func toSortOptions(selected string) []sortOption {
+	options := []sortOption{
+		{Value: sortConfig, Label: "Config order"},
+		{Value: sortStatus, Label: "Status"},
+		{Value: sortName, Label: "Name"},
+		{Value: sortUptime, Label: "Lowest uptime"},
+	}
+
+	for i := range options {
+		options[i].Selected = options[i].Value == selected
+	}
+
+	return options
 }
 
 type pagerView struct {
@@ -412,7 +435,9 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		services[i].totals = totalsOf(days[statuses[i].ID])
 	}
 
-	order, ok := sortOrder(r.URL.Query().Get("sort"))
+	sort := r.URL.Query().Get("sort")
+
+	order, ok := sortOrder(sort)
 	if !ok {
 		http.Error(w, "400 - Bad Request", http.StatusBadRequest)
 
@@ -442,6 +467,8 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 
 	view := toPageView(services, shown, now, h.interval, latestCheck(statuses))
 	view.Pager = toPagerView(page, pages)
+	view.Sort = sort
+	view.Sorts = toSortOptions(sort)
 
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer

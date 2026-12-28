@@ -12,7 +12,8 @@ function barPosition(bar) {
 }
 
 async function refresh() {
-  if (document.hidden) return;
+  // swapping the page would close a sort menu the visitor has open
+  if (document.hidden || document.activeElement.matches(".sort select")) return;
 
   try {
     // keep the page the visitor is on
@@ -42,6 +43,10 @@ document.addEventListener("keydown", (e) => {
 
   e.preventDefault();
   focusBar(bars[next]);
+});
+
+document.addEventListener("change", (e) => {
+  if (e.target.matches(".sort select")) e.target.form.submit();
 });
 
 setInterval(refresh, refreshMs);

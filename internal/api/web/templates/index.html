@@ -27,6 +27,13 @@
 
     <main>
       {{if .Services}}
+      <form class="sort" method="get">
+        <label for="sort">Sort by</label>
+        <select id="sort" name="sort">
+          {{range .Sorts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+        <noscript><button>Apply</button></noscript>
+      </form>
       <ul class="services">
         {{range .Services}}
         <li class="service">
@@ -45,9 +52,9 @@
       </ul>
       {{with .Pager}}
       <nav class="pager" aria-label="Pages">
-        {{if .Prev}}<a href="?page={{.Prev}}" rel="prev">Previous</a>{{else}}<span></span>{{end}}
+        {{if .Prev}}<a href="?page={{.Prev}}{{with $.Sort}}&sort={{.}}{{end}}" rel="prev">Previous</a>{{else}}<span></span>{{end}}
         <span>Page {{.Page}} of {{.Pages}}</span>
-        {{if .Next}}<a href="?page={{.Next}}" rel="next">Next</a>{{else}}<span></span>{{end}}
+        {{if .Next}}<a href="?page={{.Next}}{{with $.Sort}}&sort={{.}}{{end}}" rel="next">Next</a>{{else}}<span></span>{{end}}
       </nav>
       {{end}}
       {{else}}

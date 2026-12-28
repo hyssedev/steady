@@ -256,6 +256,22 @@ func TestIndexPage(t *testing.T) {
 			wantAbsent: `class="name">b<`,
 		},
 		{
+			name:         "page links keep the sort",
+			method:       http.MethodGet,
+			path:         "/?sort=name",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<a href="?page=2&sort=name" rel="next">`,
+		},
+		{
+			name:         "sort menu shows the current sort",
+			method:       http.MethodGet,
+			path:         "/?sort=uptime",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<option value="uptime" selected>`,
+		},
+		{
 			name:         "unknown sort",
 			method:       http.MethodGet,
 			path:         "/?sort=random",
