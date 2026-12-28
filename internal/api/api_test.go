@@ -10,7 +10,10 @@ import (
 	"github.com/hyssedev/steady/internal/monitor"
 )
 
-const testInterval = 30 * time.Second
+const (
+	testInterval = 30 * time.Second
+	testPageSize = 2
+)
 
 func testNow() time.Time {
 	return time.Date(2026, time.December, 21, 12, 51, 39, 0, time.UTC)
@@ -34,7 +37,7 @@ func (f fakeStore) DailyStats(context.Context, time.Time) ([]monitor.DayStats, e
 func newTestHandler(t *testing.T, store monitorStore) http.Handler {
 	t.Helper()
 
-	handler, err := newHandler(slog.New(slog.DiscardHandler), store, testInterval, testNow)
+	handler, err := newHandler(slog.New(slog.DiscardHandler), store, testInterval, testPageSize, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,10 +12,12 @@ function barPosition(bar) {
 }
 
 async function refresh() {
-  if (document.hidden) return;
+  // swapping the page would close a sort menu the visitor has open
+  if (document.hidden || document.activeElement.matches(".sort select")) return;
 
   try {
-    const res = await fetch("/", { headers: { Accept: "text/html" } });
+    // keep the page the visitor is on
+    const res = await fetch(location.pathname + location.search, { headers: { Accept: "text/html" } });
     if (!res.ok) return;
 
     const focused = document.activeElement.matches(".bars i") ? barPosition(document.activeElement) : null;
@@ -41,6 +43,10 @@ document.addEventListener("keydown", (e) => {
 
   e.preventDefault();
   focusBar(bars[next]);
+});
+
+document.addEventListener("change", (e) => {
+  if (e.target.matches(".sort select")) e.target.form.submit();
 });
 
 setInterval(refresh, refreshMs);

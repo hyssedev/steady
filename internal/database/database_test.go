@@ -489,7 +489,24 @@ func TestListStatuses(t *testing.T) {
 			}},
 		},
 		{
-			name: "checks are not mixed between monitors, ordered by id",
+			name: "listed in the config order after a reorder",
+			sync: []monitor.Monitor{
+				{Name: "A", URL: "https://a.example.com"},
+				{Name: "B", URL: "https://b.example.com"},
+			},
+			resync: []monitor.Monitor{
+				{Name: "B", URL: "https://b.example.com"},
+				{Name: "C", URL: "https://c.example.com"},
+				{Name: "A", URL: "https://a.example.com"},
+			},
+			want: []monitor.Status{
+				{ID: 2, Name: "B", URL: "https://b.example.com"},
+				{ID: 3, Name: "C", URL: "https://c.example.com"},
+				{ID: 1, Name: "A", URL: "https://a.example.com"},
+			},
+		},
+		{
+			name: "checks are not mixed between monitors",
 			sync: []monitor.Monitor{
 				{Name: "A", URL: "https://a.example.com"},
 				{Name: "B", URL: "https://b.example.com"},

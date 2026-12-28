@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,12 @@ import (
 func TestIndexPage(t *testing.T) {
 	t.Parallel()
 
+	threeMonitors := []monitor.Status{
+		{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.Unix(1, 0)},
+		{ID: 2, Name: "b", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+		{ID: 3, Name: "c", URL: "https://c.com", LastCheckedAt: time.Unix(1, 0)},
+	}
+
 	tests := []struct {
 		name         string
 		method       string
@@ -21,6 +29,8 @@ func TestIndexPage(t *testing.T) {
 		store        fakeStore
 		wantCode     int
 		wantContains string
+		wantAbsent   string
+		wantOrder    []string
 	}{
 		{
 			name:         "root serves the page",
@@ -200,6 +210,146 @@ func TestIndexPage(t *testing.T) {
 			wantContains: `aria-label="Daily availability, 99.50% uptime over 90 days">`,
 		},
 		{
+			name:   "config order by default",
+			method: http.MethodGet,
+			path:   "/",
+			store: fakeStore{statuses: []monitor.Status{
+				{
+					ID: 1, Name: "healthy", URL: "https://a.com",
+					LastCheckedAt: time.Unix(1, 0),
+					LastSuccess:   true,
+				},
+				{ID: 2, Name: "broken", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+			}},
+			wantCode:  http.StatusOK,
+			wantOrder: []string{`class="name">healthy<`, `class="name">broken<`},
+		},
+		{
+			name:   "status sort lists down monitors first",
+			method: http.MethodGet,
+			path:   "/?sort=status",
+			store: fakeStore{statuses: []monitor.Status{
+				{
+					ID: 1, Name: "healthy", URL: "https://a.com",
+					LastCheckedAt: time.Unix(1, 0),
+					LastSuccess:   true,
+				},
+				{ID: 2, Name: "broken", URL: "https://b.com", LastCheckedAt: time.Unix(1, 0)},
+			}},
+			wantCode:  http.StatusOK,
+			wantOrder: []string{`class="name">broken<`, `class="name">healthy<`},
+		},
+		{
+			name:   "uptime sort uses days beyond this page",
+			method: http.MethodGet,
+			path:   "/?sort=uptime",
+			store: fakeStore{
+				statuses: threeMonitors,
+				stats: []monitor.DayStats{
+					{MonitorID: 1, Day: time.UnixMilli(0), Checks: 10},
+					{MonitorID: 2, Day: time.UnixMilli(0), Checks: 10},
+					{MonitorID: 3, Day: time.UnixMilli(0), Checks: 10, Failed: 5},
+				},
+			},
+			wantCode:   http.StatusOK,
+			wantOrder:  []string{`class="name">c<`, `class="name">a<`},
+			wantAbsent: `class="name">b<`,
+		},
+		{
+			name:         "page links keep the sort",
+			method:       http.MethodGet,
+			path:         "/?sort=name",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<a href="?page=2&sort=name" rel="next">`,
+		},
+		{
+			name:         "sort menu shows the current sort",
+			method:       http.MethodGet,
+			path:         "/?sort=uptime",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<option value="uptime" selected>`,
+		},
+		{
+			name:         "unknown sort",
+			method:       http.MethodGet,
+			path:         "/?sort=random",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusBadRequest,
+			wantContains: "400",
+		},
+		{
+			name:         "first page holds page size monitors",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">b<`,
+			wantAbsent:   `class="name">c<`,
+		},
+		{
+			name:         "second page holds the rest",
+			method:       http.MethodGet,
+			path:         "/?page=2",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">c<`,
+			wantAbsent:   `class="name">a<`,
+		},
+		{
+			name:         "page past the end shows the last page",
+			method:       http.MethodGet,
+			path:         "/?page=9",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">c<`,
+			wantAbsent:   `class="name">a<`,
+		},
+		{
+			name:         "summary counts monitors on every page",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: "3 services down",
+		},
+		{
+			name:         "first page links only to the next",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<a href="?page=2" rel="next">`,
+			wantAbsent:   `rel="prev"`,
+		},
+		{
+			name:         "last page links only to the previous",
+			method:       http.MethodGet,
+			path:         "/?page=2",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusOK,
+			wantContains: `<a href="?page=1" rel="prev">Previous</a>`,
+			wantAbsent:   `rel="next"`,
+		},
+		{
+			name:         "no pager when everything fits",
+			method:       http.MethodGet,
+			path:         "/",
+			store:        fakeStore{statuses: threeMonitors[:2]},
+			wantCode:     http.StatusOK,
+			wantContains: `class="name">b<`,
+			wantAbsent:   `class="pager"`,
+		},
+		{
+			name:         "page that is not a number",
+			method:       http.MethodGet,
+			path:         "/?page=x",
+			store:        fakeStore{statuses: threeMonitors},
+			wantCode:     http.StatusBadRequest,
+			wantContains: "400",
+		},
+		{
 			name:   "only today's bar is in the tab order",
 			method: http.MethodGet,
 			path:   "/",
@@ -243,6 +393,20 @@ func TestIndexPage(t *testing.T) {
 
 			if !strings.Contains(rec.Body.String(), tt.wantContains) {
 				t.Errorf("%s %s body does not contain %q", tt.method, tt.path, tt.wantContains)
+			}
+
+			if tt.wantAbsent != "" && strings.Contains(rec.Body.String(), tt.wantAbsent) {
+				t.Errorf("%s %s body contains %q", tt.method, tt.path, tt.wantAbsent)
+			}
+
+			rest := rec.Body.String()
+			for _, want := range tt.wantOrder {
+				i := strings.Index(rest, want)
+				if i < 0 {
+					t.Fatalf("%s %s body does not contain %q after the strings before it", tt.method, tt.path, want)
+				}
+
+				rest = rest[i+len(want):]
 			}
 		})
 	}
@@ -491,6 +655,91 @@ func TestFormatAgo(t *testing.T) {
 
 			if got := formatAgo(tt.input); got != tt.want {
 				t.Errorf("formatAgo(%v) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSortOrder(t *testing.T) {
+	t.Parallel()
+
+	services := []serviceView{
+		{Name: "c", State: stateNone},
+		{Name: "a", State: stateUp, totals: checkTotals{checks: 3, failed: 1}},
+		{Name: "B", State: stateDown, totals: checkTotals{checks: 2, failed: 1}},
+		{Name: "d", State: stateDown, totals: checkTotals{checks: 4, failed: 2}},
+	}
+
+	tests := []struct {
+		name    string
+		raw     string
+		want    []string
+		wantErr bool
+	}{
+		{name: "missing keeps the config order", raw: "", want: []string{"c", "a", "B", "d"}},
+		{name: "config", raw: "config", want: []string{"c", "a", "B", "d"}},
+		{name: "status, ties in config order", raw: "status", want: []string{"B", "d", "c", "a"}},
+		{name: "name ignores case", raw: "name", want: []string{"a", "B", "c", "d"}},
+		{name: "uptime lowest first, no checks last", raw: "uptime", want: []string{"B", "d", "a", "c"}},
+		{name: "unknown", raw: "random", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			order, ok := sortOrder(tt.raw)
+			if ok == tt.wantErr {
+				t.Fatalf("sortOrder(%q) ok = %v, wantErr %v", tt.raw, ok, tt.wantErr)
+			}
+
+			sorted := slices.Clone(services)
+			if order != nil {
+				slices.SortStableFunc(sorted, order)
+			}
+
+			got := make([]string, len(sorted))
+			for i := range sorted {
+				got[i] = sorted[i].Name
+			}
+
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("sortOrder(%q) order = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPageNumber(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		raw     string
+		pages   int
+		want    int
+		wantErr bool
+	}{
+		{name: "missing is the first page", raw: "", pages: 3, want: 1},
+		{name: "in range", raw: "2", pages: 3, want: 2},
+		{name: "past the end is the last page", raw: "7", pages: 3, want: 3},
+		{name: "zero", raw: "0", pages: 3, wantErr: true},
+		{name: "negative", raw: "-1", pages: 3, wantErr: true},
+		{name: "not a number", raw: "two", pages: 3, wantErr: true},
+		{name: "too large for an int", raw: "99999999999999999999", pages: 3, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := pageNumber(tt.raw, tt.pages)
+			if ok == tt.wantErr {
+				t.Fatalf("pageNumber(%q) ok = %v, wantErr %v", tt.raw, ok, tt.wantErr)
+			}
+
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("pageNumber(%q) = %d, want %d", tt.raw, got, tt.want)
 			}
 		})
 	}

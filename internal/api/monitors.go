@@ -2,12 +2,15 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
@@ -34,6 +37,7 @@ type handlers struct {
 	tmpl  *template.Template
 
 	interval time.Duration
+	pageSize int
 	now      func() time.Time
 }
 
@@ -44,6 +48,9 @@ const (
 )
 
 type serviceView struct {
+	id     int64
+	totals checkTotals
+
 	Name  string
 	Host  string
 	State string
@@ -67,6 +74,55 @@ type pageView struct {
 	Year        int
 	Interval    string
 	Updated     *updatedView
+	Pager       *pagerView
+	Sort        string
+	Sorts       []sortOption
+}
+
+type sortOption struct {
+	Value    string
+	Label    string
+	Selected bool
+}
+
+func toSortOptions(selected string) []sortOption {
+	options := []sortOption{
+		{Value: sortConfig, Label: "Config order"},
+		{Value: sortStatus, Label: "Status"},
+		{Value: sortName, Label: "Name"},
+		{Value: sortUptime, Label: "Lowest uptime"},
+	}
+
+	for i := range options {
+		options[i].Selected = options[i].Value == selected
+	}
+
+	return options
+}
+
+type pagerView struct {
+	Page  int
+	Pages int
+	Prev  int
+	Next  int
+}
+
+// nil when everything fits on one page; Prev and Next are 0 at the ends
+func toPagerView(page, pages int) *pagerView {
+	if pages <= 1 {
+		return nil
+	}
+
+	v := &pagerView{Page: page, Pages: pages}
+	if page > 1 {
+		v.Prev = page - 1
+	}
+
+	if page < pages {
+		v.Next = page + 1
+	}
+
+	return v
 }
 
 type updatedView struct {
@@ -75,13 +131,14 @@ type updatedView struct {
 	Ago   string
 }
 
-func toPageView(services []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
-	state, text := overallStatus(services)
+// the summary counts every monitor, the list shows only this page
+func toPageView(all, shown []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
+	state, text := overallStatus(all)
 
 	return pageView{
 		StatusState: state,
 		StatusText:  text,
-		Services:    services,
+		Services:    shown,
 		Year:        now.Year(),
 		Interval:    formatInterval(interval),
 		Updated:     toUpdatedView(latest, now),
@@ -251,7 +308,7 @@ func statsSince(now time.Time) time.Time {
 }
 
 func toServiceView(s *monitor.Status) serviceView {
-	v := serviceView{Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
+	v := serviceView{id: s.ID, Name: s.Name, Host: s.URL, State: stateNone, Label: "No data yet"}
 
 	if u, err := url.Parse(s.URL); err == nil && u.Host != "" {
 		v.Host = u.Host
@@ -268,6 +325,85 @@ func toServiceView(s *monitor.Status) serviceView {
 	}
 
 	return v
+}
+
+const (
+	sortConfig = "config"
+	sortStatus = "status"
+	sortName   = "name"
+	sortUptime = "uptime"
+)
+
+// sortOrder reads ?sort; nil keeps the config order the rows come in, and a stable sort keeps it for ties
+func sortOrder(raw string) (func(a, b serviceView) int, bool) {
+	switch raw {
+	case "", sortConfig:
+		return nil, true
+	case sortStatus:
+		return byStatus, true
+	case sortName:
+		return byName, true
+	case sortUptime:
+		return byUptime, true
+	default:
+		return nil, false
+	}
+}
+
+func byName(a, b serviceView) int {
+	return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+}
+
+// lowest uptime first, monitors without checks last; compared as fractions to stay exact
+func byUptime(a, b serviceView) int {
+	x, y := a.totals, b.totals
+
+	switch {
+	case x.checks == 0 && y.checks == 0:
+		return 0
+	case x.checks == 0:
+		return 1
+	case y.checks == 0:
+		return -1
+	}
+
+	return cmp.Compare((x.checks-x.failed)*y.checks, (y.checks-y.failed)*x.checks)
+}
+
+// down first, then not yet checked, then up
+func byStatus(a, b serviceView) int {
+	return stateRank(a.State) - stateRank(b.State)
+}
+
+const (
+	rankDown = iota
+	rankNone
+	rankUp
+)
+
+func stateRank(state string) int {
+	switch state {
+	case stateDown:
+		return rankDown
+	case stateNone:
+		return rankNone
+	default:
+		return rankUp
+	}
+}
+
+// pageNumber reads ?page; a page past the end shows the last one, so a refresh after monitors were removed still works
+func pageNumber(raw string, pages int) (int, bool) {
+	if raw == "" {
+		return 1, true
+	}
+
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, false
+	}
+
+	return min(n, pages), true
 }
 
 func (h handlers) index(w http.ResponseWriter, r *http.Request) {
@@ -290,14 +426,49 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// every monitor's totals, since sorting by uptime looks past this page
 	days := groupDays(stats)
-
 	services := make([]serviceView, len(statuses))
+
 	for i := range statuses {
 		services[i] = toServiceView(&statuses[i])
-		services[i].Uptime = formatUptime(totalsOf(days[statuses[i].ID]))
-		services[i].Bars = buildBars(days[statuses[i].ID], since)
+		services[i].totals = totalsOf(days[statuses[i].ID])
 	}
+
+	sort := r.URL.Query().Get("sort")
+
+	order, ok := sortOrder(sort)
+	if !ok {
+		http.Error(w, "400 - Bad Request", http.StatusBadRequest)
+
+		return
+	}
+
+	if order != nil {
+		slices.SortStableFunc(services, order)
+	}
+
+	pages := max(1, (len(services)+h.pageSize-1)/h.pageSize)
+
+	page, ok := pageNumber(r.URL.Query().Get("page"), pages)
+	if !ok {
+		http.Error(w, "400 - Bad Request", http.StatusBadRequest)
+
+		return
+	}
+
+	// bars are only built for the rows on this page
+	shown := services[(page-1)*h.pageSize : min(page*h.pageSize, len(services))]
+
+	for i := range shown {
+		shown[i].Uptime = formatUptime(shown[i].totals)
+		shown[i].Bars = buildBars(days[shown[i].id], since)
+	}
+
+	view := toPageView(services, shown, now, h.interval, latestCheck(statuses))
+	view.Pager = toPagerView(page, pages)
+	view.Sort = sort
+	view.Sorts = toSortOptions(sort)
 
 	// rendered to a buffer first so a template error can still become a clean 500
 	var buf bytes.Buffer
@@ -305,7 +476,7 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	if err = h.tmpl.ExecuteTemplate(
 		&buf,
 		"index.html",
-		toPageView(services, now, h.interval, latestCheck(statuses)),
+		view,
 	); err != nil {
 		h.log.ErrorContext(r.Context(), "rendering index failed", "err", err)
 		http.Error(w, "500 - Internal Server Error", http.StatusInternalServerError)

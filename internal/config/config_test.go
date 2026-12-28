@@ -31,6 +31,7 @@ func TestParse(t *testing.T) {
 		Timeout:       5 * time.Second,
 		Workers:       3,
 		RetentionDays: 90,
+		PageSize:      10,
 		Monitors:      []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	custom := want
@@ -44,6 +45,9 @@ func TestParse(t *testing.T) {
 
 	retention := want
 	retention.RetentionDays = 30
+
+	pageSize := want
+	pageSize.PageSize = 500
 
 	tests := []struct {
 		name    string
@@ -104,6 +108,21 @@ func TestParse(t *testing.T) {
 		{
 			name:    "too long retention",
 			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\nretention_days: 3651", 1),
+			wantErr: true,
+		},
+		{
+			name: "largest page size",
+			data: strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\npage_size: 500", 1),
+			want: pageSize,
+		},
+		{
+			name:    "negative page size",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\npage_size: -1", 1),
+			wantErr: true,
+		},
+		{
+			name:    "too large page size",
+			data:    strings.Replace(validConfig, "timeout: 5s", "timeout: 5s\npage_size: 501", 1),
 			wantErr: true,
 		},
 		{
@@ -223,6 +242,7 @@ func TestReadConfig(t *testing.T) {
 		Timeout:       5 * time.Second,
 		Workers:       3,
 		RetentionDays: 90,
+		PageSize:      10,
 		Monitors:      []monitor.Monitor{{Name: "Main", URL: "https://example.com"}},
 	}
 	tests := []struct {

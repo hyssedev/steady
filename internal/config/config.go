@@ -20,6 +20,9 @@ const (
 
 	defaultRetentionDays = 90
 	maxRetentionDays     = 3650
+
+	defaultPageSize = 10
+	maxPageSize     = 500
 )
 
 type Config struct {
@@ -32,6 +35,7 @@ type Config struct {
 	LogLevel slog.Level `yaml:"log_level"`
 
 	RetentionDays int `yaml:"retention_days"`
+	PageSize      int `yaml:"page_size"`
 
 	Monitors []monitor.Monitor `yaml:"monitors"`
 }
@@ -64,6 +68,10 @@ func parse(data []byte) (Config, error) {
 		cfg.RetentionDays = defaultRetentionDays
 	}
 
+	if cfg.PageSize == 0 {
+		cfg.PageSize = defaultPageSize
+	}
+
 	if err := validate(cfg); err != nil {
 		return Config{}, err
 	}
@@ -92,6 +100,10 @@ func validate(cfg Config) error {
 
 	if cfg.RetentionDays < 1 || cfg.RetentionDays > maxRetentionDays {
 		errs = append(errs, fmt.Errorf("retention_days must be between 1 and %d", maxRetentionDays))
+	}
+
+	if cfg.PageSize < 1 || cfg.PageSize > maxPageSize {
+		errs = append(errs, fmt.Errorf("page_size must be between 1 and %d", maxPageSize))
 	}
 
 	errs = append(errs, validateMonitors(cfg.Monitors))

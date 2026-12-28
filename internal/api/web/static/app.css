@@ -78,7 +78,26 @@ header {
 
 main { padding: 8px 0 48px; }
 
-ul { list-style: none; margin: 32px 0 0; padding: 0; }
+ul { list-style: none; margin: 0; padding: 0; }
+
+.sort {
+  display: flex;
+  justify-content: end;
+  align-items: center;
+  gap: 8px;
+  margin: 24px 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sort select, .sort button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
 
 .services {
   border: 1px solid var(--line);
@@ -148,6 +167,19 @@ footer {
 }
 
 .empty { margin: 32px 0 0; color: var(--muted); }
+
+.pager {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin: 16px 0 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pager a { color: var(--text); text-decoration: none; }
+.pager a:hover, .pager a:focus-visible { text-decoration: underline; }
+.pager [rel="next"] { justify-self: end; }
 
 .bars {
   display: grid;

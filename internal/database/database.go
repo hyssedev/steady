@@ -108,7 +108,7 @@ func (d Database) SyncMonitors(ctx context.Context, monitors []monitor.Monitor) 
 	now := time.Now().UnixMilli()
 
 	for i := range synced {
-		if err := tx.QueryRowContext(ctx, syncMonitorQuery, synced[i].Name, synced[i].URL, now).
+		if err := tx.QueryRowContext(ctx, syncMonitorQuery, synced[i].Name, synced[i].URL, now, i).
 			Scan(&synced[i].ID); err != nil {
 			return nil, fmt.Errorf("sync monitor %q: %w", synced[i].Name, err)
 		}
