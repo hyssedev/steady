@@ -240,6 +240,22 @@ func TestIndexPage(t *testing.T) {
 			wantOrder: []string{`class="name">broken<`, `class="name">healthy<`},
 		},
 		{
+			name:   "uptime sort uses days beyond this page",
+			method: http.MethodGet,
+			path:   "/?sort=uptime",
+			store: fakeStore{
+				statuses: threeMonitors,
+				stats: []monitor.DayStats{
+					{MonitorID: 1, Day: time.UnixMilli(0), Checks: 10},
+					{MonitorID: 2, Day: time.UnixMilli(0), Checks: 10},
+					{MonitorID: 3, Day: time.UnixMilli(0), Checks: 10, Failed: 5},
+				},
+			},
+			wantCode:   http.StatusOK,
+			wantOrder:  []string{`class="name">c<`, `class="name">a<`},
+			wantAbsent: `class="name">b<`,
+		},
+		{
 			name:         "unknown sort",
 			method:       http.MethodGet,
 			path:         "/?sort=random",
@@ -632,10 +648,10 @@ func TestSortOrder(t *testing.T) {
 	t.Parallel()
 
 	services := []serviceView{
-		{Name: "a", State: stateUp},
-		{Name: "b", State: stateDown},
 		{Name: "c", State: stateNone},
-		{Name: "d", State: stateDown},
+		{Name: "a", State: stateUp, totals: checkTotals{checks: 3, failed: 1}},
+		{Name: "B", State: stateDown, totals: checkTotals{checks: 2, failed: 1}},
+		{Name: "d", State: stateDown, totals: checkTotals{checks: 4, failed: 2}},
 	}
 
 	tests := []struct {
@@ -644,9 +660,11 @@ func TestSortOrder(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		{name: "missing keeps the config order", raw: "", want: []string{"a", "b", "c", "d"}},
-		{name: "config", raw: "config", want: []string{"a", "b", "c", "d"}},
-		{name: "status, ties in config order", raw: "status", want: []string{"b", "d", "c", "a"}},
+		{name: "missing keeps the config order", raw: "", want: []string{"c", "a", "B", "d"}},
+		{name: "config", raw: "config", want: []string{"c", "a", "B", "d"}},
+		{name: "status, ties in config order", raw: "status", want: []string{"B", "d", "c", "a"}},
+		{name: "name ignores case", raw: "name", want: []string{"a", "B", "c", "d"}},
+		{name: "uptime lowest first, no checks last", raw: "uptime", want: []string{"B", "d", "a", "c"}},
 		{name: "unknown", raw: "random", wantErr: true},
 	}
 

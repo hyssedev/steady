@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"html/template"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyssedev/steady/internal/monitor"
@@ -46,7 +48,8 @@ const (
 )
 
 type serviceView struct {
-	id int64
+	id     int64
+	totals checkTotals
 
 	Name  string
 	Host  string
@@ -304,6 +307,8 @@ func toServiceView(s *monitor.Status) serviceView {
 const (
 	sortConfig = "config"
 	sortStatus = "status"
+	sortName   = "name"
+	sortUptime = "uptime"
 )
 
 // sortOrder reads ?sort; nil keeps the config order the rows come in, and a stable sort keeps it for ties
@@ -313,9 +318,33 @@ func sortOrder(raw string) (func(a, b serviceView) int, bool) {
 		return nil, true
 	case sortStatus:
 		return byStatus, true
+	case sortName:
+		return byName, true
+	case sortUptime:
+		return byUptime, true
 	default:
 		return nil, false
 	}
+}
+
+func byName(a, b serviceView) int {
+	return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+}
+
+// lowest uptime first, monitors without checks last; compared as fractions to stay exact
+func byUptime(a, b serviceView) int {
+	x, y := a.totals, b.totals
+
+	switch {
+	case x.checks == 0 && y.checks == 0:
+		return 0
+	case x.checks == 0:
+		return 1
+	case y.checks == 0:
+		return -1
+	}
+
+	return cmp.Compare((x.checks-x.failed)*y.checks, (y.checks-y.failed)*x.checks)
 }
 
 // down first, then not yet checked, then up
@@ -374,9 +403,13 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// every monitor's totals, since sorting by uptime looks past this page
+	days := groupDays(stats)
 	services := make([]serviceView, len(statuses))
+
 	for i := range statuses {
 		services[i] = toServiceView(&statuses[i])
+		services[i].totals = totalsOf(days[statuses[i].ID])
 	}
 
 	order, ok := sortOrder(r.URL.Query().Get("sort"))
@@ -400,11 +433,10 @@ func (h handlers) index(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// bars are only built for the rows on this page
-	days := groupDays(stats)
 	shown := services[(page-1)*h.pageSize : min(page*h.pageSize, len(services))]
 
 	for i := range shown {
-		shown[i].Uptime = formatUptime(totalsOf(days[shown[i].id]))
+		shown[i].Uptime = formatUptime(shown[i].totals)
 		shown[i].Bars = buildBars(days[shown[i].id], since)
 	}
 
