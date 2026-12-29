@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -28,7 +29,7 @@ func benchResult(monitorID int64) monitor.CheckResult {
 func openTestDB(tb testing.TB, name string) Database {
 	tb.Helper()
 
-	db, err := Open(tb.Context(), filepath.Join(tb.TempDir(), name))
+	db, err := Open(tb.Context(), filepath.Join(tb.TempDir(), name), slog.New(slog.DiscardHandler))
 	if err != nil {
 		tb.Fatal(err)
 	}

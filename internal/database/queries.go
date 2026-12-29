@@ -1,7 +1,7 @@
 package database
 
-const createTablesQuery = `
-		CREATE TABLE IF NOT EXISTS monitors (
+const schemaV1Query = `
+		CREATE TABLE monitors (
 			id         INTEGER PRIMARY KEY,
 			name       TEXT NOT NULL,
 			url        TEXT NOT NULL UNIQUE,
@@ -11,7 +11,7 @@ const createTablesQuery = `
 		) STRICT;
 
 		-- clustered on (monitor_id, checked_at): rows are stored once, in the order every query reads them
-		CREATE TABLE IF NOT EXISTS checks (
+		CREATE TABLE checks (
 			monitor_id  INTEGER NOT NULL REFERENCES monitors(id),
 			checked_at  INTEGER NOT NULL,
 			success     INTEGER NOT NULL,
@@ -21,7 +21,7 @@ const createTablesQuery = `
 			PRIMARY KEY (monitor_id, checked_at)
 		) STRICT, WITHOUT ROWID;
 
-		CREATE TABLE IF NOT EXISTS daily_stats (
+		CREATE TABLE daily_stats (
 			monitor_id INTEGER NOT NULL REFERENCES monitors(id),
 			day        INTEGER NOT NULL,
 			checks     INTEGER NOT NULL,

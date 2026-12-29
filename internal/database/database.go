@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"time"
@@ -26,14 +27,14 @@ type Database struct {
 	upsertDay   *sql.Stmt
 }
 
-func Open(ctx context.Context, path string) (Database, error) {
+func Open(ctx context.Context, path string, log *slog.Logger) (Database, error) {
 	db, err := connect(ctx, path)
 	if err != nil {
 		return Database{}, err
 	}
 
-	if _, err = db.ExecContext(ctx, createTablesQuery); err != nil {
-		return Database{}, errors.Join(fmt.Errorf("create tables: %w", err), db.Close())
+	if err = migrate(ctx, db, migrations(), log); err != nil {
+		return Database{}, errors.Join(err, db.Close())
 	}
 
 	if err = rebuildDailyStatsIfBehind(ctx, db); err != nil {
