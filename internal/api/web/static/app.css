@@ -37,13 +37,13 @@ header {
 
 .brand { font-weight: 600; letter-spacing: -.01em; text-decoration: none; color: inherit; }
 
-.status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.summary {
   margin-left: auto;
+  color: var(--muted);
   font-size: 14px;
 }
+
+.summary .down { color: var(--down-text); }
 
 .theme {
   display: inline-flex;

@@ -12,11 +12,10 @@
   <div class="wrap">
     <header>
       <a class="brand" href="/">Steady</a>
-      {{if .StatusText}}
-      <span class="status" aria-live="polite">
-        <span class="dot {{.StatusState}}" aria-hidden="true"></span>
-        {{.StatusText}}
-      </span>
+      {{with .Summary}}
+      <span class="summary" aria-live="polite">{{.Total}} monitor{{if ne .Total 1}}s{{end}}
+        {{- if .Down}} &middot; <span class="down">{{.Down}} down</span>{{end}}
+        {{- if .Pending}} &middot; {{.Pending}} not checked yet{{end}}</span>
       {{end}}
       <button class="theme" type="button" aria-label="Switch theme" title="Switch theme">
         <svg class="system" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
