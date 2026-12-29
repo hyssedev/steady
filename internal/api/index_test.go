@@ -89,7 +89,7 @@ func TestIndexPage(t *testing.T) {
 				LastCheckedAt: time.UnixMilli(1), LastSuccess: true,
 			}}},
 			wantCode:     http.StatusOK,
-			wantContains: "All systems operational",
+			wantContains: `>1 monitor</span>`,
 		},
 		{
 			name:   "one down",
@@ -99,18 +99,19 @@ func TestIndexPage(t *testing.T) {
 				{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.UnixMilli(1)},
 			}},
 			wantCode:     http.StatusOK,
-			wantContains: "1 service down",
+			wantContains: `>1 monitor &middot; <span class="down">1 down</span></span>`,
 		},
 		{
-			name:   "several down",
+			name:   "several down and one not checked yet",
 			method: http.MethodGet,
 			path:   "/",
 			store: fakeStore{statuses: []monitor.Status{
 				{ID: 1, Name: "a", URL: "https://a.com", LastCheckedAt: time.UnixMilli(1)},
 				{ID: 2, Name: "b", URL: "https://b.com", LastCheckedAt: time.UnixMilli(1)},
+				{ID: 3, Name: "c", URL: "https://c.com"},
 			}},
 			wantCode:     http.StatusOK,
-			wantContains: "2 services down",
+			wantContains: `>3 monitors &middot; <span class="down">2 down</span> &middot; 1 not checked yet</span>`,
 		},
 		{
 			name:         "footer shows the check interval",
@@ -312,7 +313,7 @@ func TestIndexPage(t *testing.T) {
 			path:         "/",
 			store:        fakeStore{statuses: threeMonitors},
 			wantCode:     http.StatusOK,
-			wantContains: "3 services down",
+			wantContains: `>3 monitors &middot; <span class="down">3 down</span></span>`,
 		},
 		{
 			name:         "first page links only to the next",

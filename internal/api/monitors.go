@@ -68,15 +68,14 @@ type barView struct {
 }
 
 type pageView struct {
-	StatusState string
-	StatusText  string
-	Services    []serviceView
-	Year        int
-	Interval    string
-	Updated     *updatedView
-	Pager       *pagerView
-	Sort        string
-	Sorts       []sortOption
+	Summary  *summaryView
+	Services []serviceView
+	Year     int
+	Interval string
+	Updated  *updatedView
+	Pager    *pagerView
+	Sort     string
+	Sorts    []sortOption
 }
 
 type sortOption struct {
@@ -133,15 +132,12 @@ type updatedView struct {
 
 // the summary counts every monitor, the list shows only this page
 func toPageView(all, shown []serviceView, now time.Time, interval time.Duration, latest time.Time) pageView {
-	state, text := overallStatus(all)
-
 	return pageView{
-		StatusState: state,
-		StatusText:  text,
-		Services:    shown,
-		Year:        now.Year(),
-		Interval:    formatInterval(interval),
-		Updated:     toUpdatedView(latest, now),
+		Summary:  toSummaryView(all),
+		Services: shown,
+		Year:     now.Year(),
+		Interval: formatInterval(interval),
+		Updated:  toUpdatedView(latest, now),
 	}
 }
 
@@ -197,27 +193,29 @@ func formatInterval(d time.Duration) string {
 	}
 }
 
-func overallStatus(services []serviceView) (string, string) {
+type summaryView struct {
+	Total   int
+	Down    int
+	Pending int
+}
+
+func toSummaryView(services []serviceView) *summaryView {
 	if len(services) == 0 {
-		return "", ""
+		return nil
 	}
 
-	down := 0
+	v := &summaryView{Total: len(services)}
 
 	for i := range services {
-		if services[i].State == stateDown {
-			down++
+		switch services[i].State {
+		case stateDown:
+			v.Down++
+		case stateNone:
+			v.Pending++
 		}
 	}
 
-	switch down {
-	case 0:
-		return stateUp, "All systems operational"
-	case 1:
-		return stateDown, "1 service down"
-	default:
-		return stateDown, strconv.Itoa(down) + " services down"
-	}
+	return v
 }
 
 type checkTotals struct {

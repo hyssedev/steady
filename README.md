@@ -27,7 +27,7 @@ See [what is planned](#roadmap).
 ## Features
 
 - **Status page** with a status dot, latest response time, 90 day uptime and a 90 day availability bar per service
-- **Overall status** in the header: all systems operational, or how many services are down
+- **Monitor counts** in the header: how many monitors there are, how many are down and how many are not checked yet
 - **Live updates**: the page refreshes itself every 10 seconds, and pauses while the tab is hidden
 - **Light and dark** themes that follow your system setting, with a switch to pick one
 - **Single static binary**: templates and assets are embedded, SQLite is pure Go, builds with `CGO_ENABLED=0`
