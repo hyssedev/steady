@@ -37,10 +37,11 @@ func NewServer(handler http.Handler) *http.Server {
 
 func openDatabase(
 	ctx context.Context,
+	logger *slog.Logger,
 	path string,
 	monitors []monitor.Monitor,
 ) (database.Database, []monitor.Monitor, error) {
-	db, err := database.Open(ctx, path)
+	db, err := database.Open(ctx, path, logger)
 	if err != nil {
 		return database.Database{}, nil, fmt.Errorf("database %s: %w", path, err)
 	}
@@ -88,7 +89,7 @@ func Run(logger *slog.Logger, level *slog.LevelVar) error {
 
 	defer func() { _ = ln.Close() }()
 
-	db, monitors, err := openDatabase(ctx, cfg.Database, cfg.Monitors)
+	db, monitors, err := openDatabase(ctx, logger, cfg.Database, cfg.Monitors)
 	if err != nil {
 		return err
 	}
