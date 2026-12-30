@@ -21,7 +21,7 @@ Steady checks your URLs on a schedule, stores every result, and serves a clean s
 availability. It is built to be small and boring: no external database, no JavaScript framework, nothing to configure
 except a YAML file.
 
-It is young. Monitors come from the config file, the page is read-only, and there is no Docker image or alerting yet.
+It is young. Monitors come from the config file, the page is read-only, and there is no published Docker image or alerting yet.
 See [what is planned](#roadmap).
 
 ## Features
@@ -72,6 +72,22 @@ go build -o steady ./cmd/steady
 ```
 
 Steady creates `steady.db` next to where it runs, if it does not exist yet.
+
+### Docker
+
+Build the image and run it with your `config.yaml` mounted read-only. The history lives in the `steady-data` volume,
+so it survives container updates:
+
+```sh
+docker build -t steady .
+docker run -d --name steady -p 8080:8080 \
+  -v steady-data:/data \
+  -v ./config.yaml:/data/config.yaml:ro \
+  steady
+```
+
+The config's `listen` must be `":8080"` (all interfaces), not `localhost`, or the page is unreachable from outside the
+container.
 
 ## Configuration
 
@@ -158,7 +174,7 @@ Not built yet:
 - Per-monitor intervals
 - Workers that scale with the number of monitors
 - Hourly rollups, so long histories take less space
-- Docker image
+- A published Docker image
 
 ## License
 
