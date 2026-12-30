@@ -1,0 +1,15 @@
+# groups the generated release notes by the labels label.yml sets from the pr title
+changelog:
+  exclude:
+    labels: [chore, test, wip]
+  categories:
+    - title: Features
+      labels: [feat]
+    - title: Improvements
+      labels: [improv]
+    - title: Fixes
+      labels: [fix]
+    - title: Docs
+      labels: [docs]
+    - title: Other changes
+      labels: ["*"]
